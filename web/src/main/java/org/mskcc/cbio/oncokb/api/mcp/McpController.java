@@ -1,6 +1,6 @@
 package org.mskcc.cbio.oncokb.api.mcp;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -27,14 +27,16 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.regex.Pattern;
 
 /**
  * Model Context Protocol (MCP) endpoint exposing the OncoKB public API to LLM clients.
  * <p>
  * Implements MCP protocol version {@value #PROTOCOL_VERSION} over the stateless form of the
- * Streamable HTTP transport: each POST carries one JSON-RPC message and gets a single
- * {@code application/json} response. There are no sessions, no SSE streams and no JSON-RPC
+ * Streamable HTTP transport: each POST carries exactly one JSON value holding one JSON-RPC message,
+ * and a request gets a single {@code application/json} response. The JSON-RPC envelope is validated
+ * before anything is dispatched or acknowledged with 202. There are no sessions, no SSE streams and no JSON-RPC
  * batches, so only POST is served. It is hand-written because the official MCP Java SDK needs
  * Java 17+, while this app targets Java 8.
  * <p>
@@ -49,8 +51,8 @@ import java.util.regex.Pattern;
 @Conditional(McpEnabledCondition.class)
 public class McpController {
     /**
-     * The only protocol version this server implements. initialize always answers with it, and a
-     * request whose MCP-Protocol-Version header names any other version is rejected.
+     * The only protocol version this server implements. initialize always answers with it, and any
+     * message (initialize included) whose MCP-Protocol-Version header names another value gets 400.
      */
     static final String PROTOCOL_VERSION = "2025-11-25";
     static final String PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version";
@@ -99,53 +101,75 @@ public class McpController {
 
         JsonNode message;
         try {
-            message = body.length == 0 ? null : mapper.readTree(body);
-        } catch (JsonProcessingException e) {
-            return json(HttpStatus.BAD_REQUEST, JsonRpc.error(mapper, null, JsonRpc.PARSE_ERROR, "Parse error: request body is not valid JSON."));
+            message = parseSingleValue(body);
+        } catch (IOException e) {
+            message = null;
         }
-        if (message != null && message.isArray()) {
+        if (message == null) {
+            return json(HttpStatus.BAD_REQUEST, JsonRpc.error(mapper, null, JsonRpc.PARSE_ERROR,
+                "Parse error: request body must be exactly one valid JSON value."));
+        }
+        if (message.isArray()) {
             return json(HttpStatus.BAD_REQUEST, JsonRpc.error(mapper, null, JsonRpc.INVALID_REQUEST,
                 "Invalid Request: JSON-RPC batches are not supported in MCP " + PROTOCOL_VERSION + "; send one message per request."));
         }
-        if (message == null || !message.isObject()) {
-            return json(HttpStatus.BAD_REQUEST, JsonRpc.error(mapper, null, JsonRpc.INVALID_REQUEST, "Invalid Request: expected a single JSON-RPC message object."));
+        if (!message.isObject()) {
+            return invalidRequest(null, "expected a single JSON-RPC message object.");
         }
 
         JsonNode id = message.get("id");
         boolean hasId = id != null;
         if (hasId && !(id.isTextual() || id.isIntegralNumber())) {
-            return json(HttpStatus.BAD_REQUEST, JsonRpc.error(mapper, null, JsonRpc.INVALID_REQUEST, "Invalid Request: id must be a string or an integer."));
+            return invalidRequest(null, "id must be a string or an integer.");
         }
-        if (!"2.0".equals(message.path("jsonrpc").asText(null))) {
-            return json(HttpStatus.BAD_REQUEST, JsonRpc.error(mapper, id, JsonRpc.INVALID_REQUEST, "Invalid Request: jsonrpc must be \"2.0\"."));
+        JsonNode jsonrpc = message.get("jsonrpc");
+        if (jsonrpc == null || !jsonrpc.isTextual() || !"2.0".equals(jsonrpc.textValue())) {
+            return invalidRequest(id, "jsonrpc must be the string \"2.0\".");
         }
 
         JsonNode methodNode = message.get("method");
-        if (methodNode == null) {
-            if (hasId && (message.has("result") || message.has("error"))) {
-                // A response to a server-to-client request. This server never sends any, so there is
-                // nothing to correlate; acknowledge it as the transport requires.
-                return accepted();
-            }
-            return json(HttpStatus.BAD_REQUEST, JsonRpc.error(mapper, id, JsonRpc.INVALID_REQUEST, "Invalid Request: method is required."));
-        }
-        if (!methodNode.isTextual()) {
-            return json(HttpStatus.BAD_REQUEST, JsonRpc.error(mapper, id, JsonRpc.INVALID_REQUEST, "Invalid Request: method must be a string."));
-        }
-        String method = methodNode.asText();
+        boolean responseShaped = hasId && methodNode == null && (message.has("result") || message.has("error"));
+        // Only a request's id can be echoed; for responses and notifications the error has no id.
+        JsonNode errorId = responseShaped || !hasId ? null : id;
 
         String headerVersion = httpRequest.getHeader(PROTOCOL_VERSION_HEADER);
-        if (!"initialize".equals(method) && headerVersion != null && !PROTOCOL_VERSION.equals(headerVersion.trim())) {
-            ObjectNode error = JsonRpc.error(mapper, id, JsonRpc.INVALID_REQUEST, "Unsupported " + PROTOCOL_VERSION_HEADER + ": " + headerVersion);
+        if (headerVersion != null && !PROTOCOL_VERSION.equals(headerVersion.trim())) {
+            // Checked on every message, initialize included: the transport requires 400 for any
+            // invalid or unsupported MCP-Protocol-Version. Negotiation itself uses params.protocolVersion.
+            ObjectNode error = JsonRpc.error(mapper, errorId, JsonRpc.INVALID_REQUEST, "Unsupported " + PROTOCOL_VERSION_HEADER + ": " + headerVersion);
             ObjectNode data = ((ObjectNode) error.get("error")).putObject("data");
             data.putArray("supported").add(PROTOCOL_VERSION);
             data.put("requested", headerVersion);
             return json(HttpStatus.BAD_REQUEST, error);
         }
 
+        if (methodNode == null) {
+            if (!responseShaped) {
+                return invalidRequest(id, "method is required.");
+            }
+            String problem = responseProblem(message);
+            if (problem != null) {
+                return invalidRequest(null, problem);
+            }
+            // A response to a server-to-client request. This server never sends any, so there is
+            // nothing to correlate; acknowledge it as the transport requires.
+            return accepted();
+        }
+        if (!methodNode.isTextual()) {
+            return invalidRequest(errorId, "method must be a string.");
+        }
+        if (message.has("result") || message.has("error")) {
+            return invalidRequest(errorId, "a request or notification must not carry result or error.");
+        }
+        String method = methodNode.asText();
+
         if (!hasId) {
             // Notification (notifications/initialized, notifications/cancelled, ...). None need any
-            // action from a stateless server, and a notification never gets a response body.
+            // action from a stateless server, and a valid notification never gets a response body.
+            JsonNode notificationParams = message.get("params");
+            if (notificationParams != null && !notificationParams.isObject() && !notificationParams.isArray()) {
+                return invalidRequest(null, "params must be an object or an array.");
+            }
             return accepted();
         }
 
@@ -214,12 +238,23 @@ public class McpController {
             return error;
         }
 
+        JsonNode capabilities = params.get("capabilities");
+        if (capabilities == null || !capabilities.isObject()) {
+            return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Invalid params: capabilities must be an object.");
+        }
+        JsonNode clientInfo = params.get("clientInfo");
+        if (clientInfo == null || !clientInfo.isObject()
+            || !clientInfo.path("name").isTextual() || !clientInfo.path("version").isTextual()) {
+            return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS,
+                "Invalid params: clientInfo must be an object with string name and version.");
+        }
+
         ObjectNode result = mapper.createObjectNode();
         result.put("protocolVersion", PROTOCOL_VERSION);
 
-        ObjectNode capabilities = result.putObject("capabilities");
-        capabilities.putObject("tools").put("listChanged", false);
-        ObjectNode resources = capabilities.putObject("resources");
+        ObjectNode serverCapabilities = result.putObject("capabilities");
+        serverCapabilities.putObject("tools").put("listChanged", false);
+        ObjectNode resources = serverCapabilities.putObject("resources");
         resources.put("subscribe", false);
         resources.put("listChanged", false);
 
@@ -318,6 +353,61 @@ public class McpController {
             LOG.error("MCP resources/read {} failed", uri, e);
             return JsonRpc.error(mapper, id, JsonRpc.INTERNAL_ERROR, "Failed to read resource " + uri);
         }
+    }
+
+    /**
+     * Parses exactly one complete JSON value. Returns null for an empty or whitespace-only body and
+     * for trailing data after the value (concatenated values, garbage); throws on invalid JSON.
+     */
+    private JsonNode parseSingleValue(byte[] body) throws IOException {
+        try (JsonParser parser = mapper.getFactory().createParser(body)) {
+            if (parser.nextToken() == null) {
+                return null;
+            }
+            JsonNode value = mapper.readTree(parser);
+            if (parser.nextToken() != null) {
+                return null;
+            }
+            return value;
+        }
+    }
+
+    /**
+     * Validates a response-shaped message (id plus result or error): exactly one of result and error,
+     * and an error must be {code: integer, message: string, data?}. Returns the problem, or null.
+     */
+    private static String responseProblem(JsonNode message) {
+        boolean hasResult = message.has("result");
+        boolean hasError = message.has("error");
+        if (hasResult == hasError) {
+            return "a response must have exactly one of result and error.";
+        }
+        if (hasError) {
+            JsonNode error = message.get("error");
+            if (!error.isObject()) {
+                return "error must be an object.";
+            }
+            JsonNode code = error.get("code");
+            if (code == null || !code.isIntegralNumber() || !code.canConvertToInt()) {
+                return "error.code must be an integer.";
+            }
+            JsonNode errorMessage = error.get("message");
+            if (errorMessage == null || !errorMessage.isTextual()) {
+                return "error.message must be a string.";
+            }
+            Iterator<String> fields = error.fieldNames();
+            while (fields.hasNext()) {
+                String field = fields.next();
+                if (!"code".equals(field) && !"message".equals(field) && !"data".equals(field)) {
+                    return "error has unexpected member '" + field + "'.";
+                }
+            }
+        }
+        return null;
+    }
+
+    private ResponseEntity<byte[]> invalidRequest(JsonNode id, String problem) throws IOException {
+        return json(HttpStatus.BAD_REQUEST, JsonRpc.error(mapper, id, JsonRpc.INVALID_REQUEST, "Invalid Request: " + problem));
     }
 
     /**

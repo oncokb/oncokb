@@ -25,7 +25,8 @@ import java.util.Set;
  * <ul>
  *     <li>passes requests without an {@code Origin} header (server-to-server clients) unchanged;</li>
  *     <li>rejects any {@code Origin} not listed in {@value McpSettings#ALLOWED_ORIGINS} with 403, as
- *     the MCP Streamable HTTP transport requires (DNS-rebinding protection);</li>
+ *     the MCP Streamable HTTP transport requires (DNS-rebinding protection), and also repeated
+ *     {@code Origin} headers and comma-joined values;</li>
  *     <li>for an allowlisted origin, answers the CORS preflight itself and echoes only that origin,
  *     never {@code *};</li>
  *     <li>hides the {@code Origin} header from the rest of the chain, so the wildcard
@@ -54,7 +55,8 @@ public class McpOriginFilter implements Filter {
     public void init(FilterConfig filterConfig) {
         if (allowedOrigins == null) {
             enabled = McpSettings.isEnabled();
-            allowedOrigins = McpSettings.allowedOrigins();
+            // Parsed (and so validated) only when MCP is on; an invalid allowlist throws and fails startup.
+            allowedOrigins = enabled ? McpSettings.allowedOrigins() : Collections.<String>emptySet();
         }
     }
 
@@ -66,12 +68,15 @@ public class McpOriginFilter implements Filter {
         }
         HttpServletRequest request = (HttpServletRequest) req;
         HttpServletResponse response = (HttpServletResponse) res;
-        String origin = request.getHeader(ORIGIN);
-        if (origin == null) {
+        List<String> originHeaders = headerValues(request, ORIGIN);
+        if (originHeaders.isEmpty()) {
             chain.doFilter(request, response);
             return;
         }
-        if (!isAllowed(origin)) {
+        // A present Origin must be exactly one header carrying one origin; repeated headers or a
+        // comma-joined list are refused rather than matched piecemeal.
+        String origin = originHeaders.size() == 1 ? originHeaders.get(0) : null;
+        if (origin == null || !isAllowed(origin)) {
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
             response.setContentType("application/json;charset=UTF-8");
             response.getOutputStream().write(FORBIDDEN_BODY.getBytes(StandardCharsets.UTF_8));
@@ -95,12 +100,22 @@ public class McpOriginFilter implements Filter {
     }
 
     boolean isAllowed(String origin) {
-        String normalized = origin.trim().toLowerCase();
-        while (normalized.endsWith("/")) {
-            normalized = normalized.substring(0, normalized.length() - 1);
+        // "null" (sandboxed or file:// pages), "*", comma-joined lists and anything else that is not
+        // one concrete http(s) origin normalize to null and are never allowed.
+        String normalized = origin.indexOf(',') >= 0 ? null : McpSettings.normalizeOrigin(origin.trim());
+        return normalized != null && allowedOrigins.contains(normalized);
+    }
+
+    private static List<String> headerValues(HttpServletRequest request, String name) {
+        List<String> values = new ArrayList<>();
+        Enumeration headers = request.getHeaders(name);
+        while (headers != null && headers.hasMoreElements()) {
+            values.add(String.valueOf(headers.nextElement()));
         }
-        // "null" is what browsers send from sandboxed or file:// pages; never allow it.
-        return !normalized.isEmpty() && !"null".equals(normalized) && allowedOrigins.contains(normalized);
+        if (values.isEmpty() && request.getHeader(name) != null) {
+            values.add(request.getHeader(name));
+        }
+        return values;
     }
 
     static boolean isMcpPath(HttpServletRequest request) {

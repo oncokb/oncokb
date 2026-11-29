@@ -24,6 +24,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -36,6 +37,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 public class McpControllerTest {
     private static final String ALLOWED_ORIGIN = "https://www.oncokb.org";
     private static final int MAX_BYTES = 2048;
+    private static final String CLIENT = "\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}";
     private final ObjectMapper mapper = new ObjectMapper();
     private McpController controller;
     private MockMvc mvc;
@@ -68,20 +70,65 @@ public class McpControllerTest {
     @Test
     public void initializeWithOtherWellFormedVersionAnswersWithTheOnlySupportedOne() throws Exception {
         for (String requested : Arrays.asList("2025-06-18", "2024-11-05", "2026-07-28")) {
-            JsonNode response = rpcOk(request("init-" + requested, "initialize", "{\"protocolVersion\":\"" + requested + "\"}"));
+            JsonNode response = rpcOk(request("init-" + requested, "initialize", "{\"protocolVersion\":\"" + requested + "\"," + CLIENT + "}"));
             assertEquals(requested, "2025-11-25", response.at("/result/protocolVersion").asText());
         }
     }
 
     @Test
     public void initializeWithMalformedOrMissingVersionIsRejected() throws Exception {
-        for (String params : Arrays.asList("{\"protocolVersion\":\"1.0.0\"}", "{}", "{\"protocolVersion\":20251125}")) {
+        for (String params : Arrays.asList("{\"protocolVersion\":\"1.0.0\"," + CLIENT + "}", "{" + CLIENT + "}", "{\"protocolVersion\":20251125," + CLIENT + "}")) {
             JsonNode response = rpcOk(request(7, "initialize", params));
             assertEquals(params, -32602, response.at("/error/code").asInt());
             assertEquals("Unsupported protocol version", response.at("/error/message").asText());
             assertEquals("2025-11-25", response.at("/error/data/supported/0").asText());
             assertEquals(7, response.get("id").asInt());
         }
+    }
+
+    @Test
+    public void initializeWithoutCapabilitiesOrClientInfoIsInvalidParams() throws Exception {
+        String[] invalid = {
+            "{\"protocolVersion\":\"2025-11-25\"}",
+            "{\"protocolVersion\":\"2025-11-25\",\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}",
+            "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":[],\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}",
+            "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{}}",
+            "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":\"t\"}",
+            "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"version\":\"1\"}}",
+            "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\"}}",
+            "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":1}}",
+        };
+        for (String params : invalid) {
+            JsonNode response = rpcOk(request(4, "initialize", params));
+            assertEquals(params, -32602, response.at("/error/code").asInt());
+            assertEquals(params, 4, response.get("id").asInt());
+            assertTrue(params, response.at("/result").isMissingNode());
+        }
+    }
+
+    @Test
+    public void invalidProtocolVersionHeaderIsRejectedOnEveryMessageKind() throws Exception {
+        String init = request(1, "initialize", "{\"protocolVersion\":\"2025-11-25\"," + CLIENT + "}");
+        String[] bodies = {
+            init,
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{}}",
+        };
+        for (String body : bodies) {
+            for (String header : Arrays.asList("2025-06-18", "garbage", "")) {
+                MockHttpServletResponse response = perform(mcpPost(body).header("MCP-Protocol-Version", header));
+                assertEquals(body + " / " + header, 400, response.getStatus());
+                assertEquals(body + " / " + header, -32600, json(response).at("/error/code").asInt());
+            }
+        }
+        // Responses and notifications have no request id to echo.
+        assertTrue(json(perform(mcpPost(bodies[2]).header("MCP-Protocol-Version", "2025-06-18"))).get("id").isNull());
+        // A supported header still negotiates from params.protocolVersion.
+        JsonNode ok = json(perform(mcpPost(request(1, "initialize", "{\"protocolVersion\":\"2025-06-18\"," + CLIENT + "}"))
+            .header("MCP-Protocol-Version", "2025-11-25")));
+        assertEquals("2025-11-25", ok.at("/result/protocolVersion").asText());
+        assertEquals(202, perform(mcpPost(bodies[1]).header("MCP-Protocol-Version", "2025-11-25")).getStatus());
+        assertEquals(202, perform(mcpPost(bodies[2]).header("MCP-Protocol-Version", "2025-11-25")).getStatus());
     }
 
     @Test
@@ -119,10 +166,74 @@ public class McpControllerTest {
     }
 
     @Test
+    public void notificationsWithStructuredParamsGet202() throws Exception {
+        for (String params : Arrays.asList("{\"requestId\":1}", "[1]", "{}")) {
+            MockHttpServletResponse response = perform(mcpPost("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":" + params + "}"));
+            assertEquals(params, 202, response.getStatus());
+            assertEquals(params, 0, response.getContentAsByteArray().length);
+        }
+    }
+
+    @Test
+    public void malformedNotificationsAreRejectedBefore202() throws Exception {
+        String[] invalid = {
+            "{\"jsonrpc\":\"2.0\",\"method\":5}",
+            "{\"jsonrpc\":\"2.0\",\"method\":null}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":1}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":\"x\"}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":null}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":true}",
+            "{\"jsonrpc\":2.0,\"method\":\"notifications/initialized\"}",
+            "{\"method\":\"notifications/initialized\"}",
+        };
+        for (String body : invalid) {
+            MockHttpServletResponse response = perform(mcpPost(body));
+            assertEquals(body, 400, response.getStatus());
+            JsonNode error = json(response);
+            assertEquals(body, -32600, error.at("/error/code").asInt());
+            assertTrue(body, error.get("id").isNull());
+        }
+    }
+
+    @Test
     public void clientResponsesGet202WithNoBody() throws Exception {
-        MockHttpServletResponse response = perform(mcpPost("{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{}}"));
-        assertEquals(202, response.getStatus());
-        assertEquals(0, response.getContentAsByteArray().length);
+        String[] valid = {
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"result\":null}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-1,\"message\":\"User rejected\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32603,\"message\":\"x\",\"data\":{\"a\":1}}}",
+        };
+        for (String body : valid) {
+            MockHttpServletResponse response = perform(mcpPost(body));
+            assertEquals(body, 202, response.getStatus());
+            assertEquals(body, 0, response.getContentAsByteArray().length);
+        }
+    }
+
+    @Test
+    public void malformedClientResponsesAreRejectedBefore202() throws Exception {
+        String[] invalid = {
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{},\"error\":{\"code\":1,\"message\":\"x\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":\"boom\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":null}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"message\":\"x\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":\"1\",\"message\":\"x\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":1.5,\"message\":\"x\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":99999999999,\"message\":\"x\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":1}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":1,\"message\":2}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":1,\"message\":\"x\",\"extra\":true}}",
+            "{\"jsonrpc\":2.0,\"id\":5,\"result\":{}}",
+            "{\"id\":5,\"result\":{}}",
+            "{\"jsonrpc\":\"2.0\",\"result\":{}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ping\",\"result\":{}}",
+        };
+        for (String body : invalid) {
+            MockHttpServletResponse response = perform(mcpPost(body));
+            assertEquals(body, 400, response.getStatus());
+            assertEquals(body, -32600, json(response).at("/error/code").asInt());
+        }
     }
 
     // ---- JSON-RPC errors ----
@@ -138,6 +249,32 @@ public class McpControllerTest {
     }
 
     @Test
+    public void bodyMustBeExactlyOneJsonValue() throws Exception {
+        String ping = request(1, "ping", null);
+        String[] invalid = {
+            "",
+            "   ",
+            " \n\t\r\n",
+            ping + ping,
+            ping + "\n" + ping,
+            ping + " garbage",
+            ping + "}",
+            ping + "[]",
+            ping + "1",
+            "[" + ping + "] " + ping,
+        };
+        for (String body : invalid) {
+            MockHttpServletResponse response = perform(mcpPost(body));
+            assertEquals(body, 400, response.getStatus());
+            JsonNode error = json(response);
+            assertEquals(body, -32700, error.at("/error/code").asInt());
+            assertTrue(body, error.get("id").isNull());
+        }
+        // Surrounding whitespace around a single value is fine.
+        assertEquals(200, perform(mcpPost("\n  " + ping + "  \n")).getStatus());
+    }
+
+    @Test
     public void batchesAreRejected() throws Exception {
         MockHttpServletResponse response = perform(mcpPost("[" + request(1, "ping", null) + "," + request(2, "ping", null) + "]"));
         assertEquals(400, response.getStatus());
@@ -149,8 +286,9 @@ public class McpControllerTest {
     @Test
     public void invalidRequestsAreRejected() throws Exception {
         String[] invalid = {
-            "",
             "42",
+            "{\"jsonrpc\":2.0,\"id\":1,\"method\":\"ping\"}",
+            "{\"jsonrpc\":2,\"id\":1,\"method\":\"ping\"}",
             "{\"id\":1,\"method\":\"ping\"}",
             "{\"jsonrpc\":\"1.0\",\"id\":1,\"method\":\"ping\"}",
             "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"ping\"}",
@@ -310,6 +448,67 @@ public class McpControllerTest {
             assertEquals(origin, -32600, json(response).at("/error/code").asInt());
             assertNull(origin, response.getHeader("Access-Control-Allow-Origin"));
         }
+    }
+
+    @Test
+    public void repeatedOrCommaJoinedOriginIsForbidden() throws Exception {
+        for (MockHttpServletRequestBuilder builder : Arrays.asList(
+            mcpPost(request(1, "ping", null)).header("Origin", ALLOWED_ORIGIN, ALLOWED_ORIGIN),
+            mcpPost(request(1, "ping", null)).header("Origin", ALLOWED_ORIGIN, "https://evil.example"),
+            mcpPost(request(1, "ping", null)).header("Origin", ALLOWED_ORIGIN + ", " + ALLOWED_ORIGIN),
+            mcpPost(request(1, "ping", null)).header("Origin", ALLOWED_ORIGIN + ",https://evil.example"),
+            mcpPost(request(1, "ping", null)).header("Origin", "*"),
+            mcpPost(request(1, "ping", null)).header("Origin", ""),
+            mcpPost(request(1, "ping", null)).header("Origin", ALLOWED_ORIGIN + "/path"))) {
+            MockHttpServletResponse response = perform(builder);
+            assertEquals(403, response.getStatus());
+            assertNull(response.getHeader("Access-Control-Allow-Origin"));
+        }
+    }
+
+    @Test
+    public void wildcardAndNonConcreteAllowlistEntriesAreRejectedAtConfigTime() {
+        for (String config : Arrays.asList("*", "https://www.oncokb.org,*", "https://*.oncokb.org", "null",
+            "www.oncokb.org", "ftp://www.oncokb.org", "https://www.oncokb.org/path", "https://www.oncokb.org?x=1",
+            "https://user@www.oncokb.org", "https://", "file:///tmp", "https://www.oncokb.org#f")) {
+            try {
+                McpSettings.parseOrigins(config);
+                fail("accepted " + config);
+            } catch (IllegalArgumentException expected) {
+                assertTrue(expected.getMessage(), expected.getMessage().contains(McpSettings.ALLOWED_ORIGINS));
+            }
+        }
+    }
+
+    @Test
+    public void invalidAllowlistFailsFilterInitOnlyWhenEnabled() {
+        String previousEnabled = System.getProperty(McpSettings.ENABLED);
+        String previousOrigins = System.getProperty(McpSettings.ALLOWED_ORIGINS);
+        try {
+            System.setProperty(McpSettings.ALLOWED_ORIGINS, "*");
+            System.setProperty(McpSettings.ENABLED, "false");
+            new McpOriginFilter().init(null);
+            System.setProperty(McpSettings.ENABLED, "true");
+            try {
+                new McpOriginFilter().init(null);
+                fail("a wildcard allowlist must fail startup");
+            } catch (IllegalArgumentException expected) {
+                // expected
+            }
+        } finally {
+            restoreProperty(McpSettings.ENABLED, previousEnabled);
+            restoreProperty(McpSettings.ALLOWED_ORIGINS, previousOrigins);
+        }
+    }
+
+    @Test
+    public void defaultPortsAreNormalized() throws Exception {
+        McpOriginFilter filter = new McpOriginFilter(true, McpSettings.parseOrigins("https://a.example:443, http://b.example:8080"));
+        assertTrue(filter.isAllowed("https://a.example"));
+        assertTrue(filter.isAllowed("https://A.example:443"));
+        assertTrue(filter.isAllowed("http://b.example:8080"));
+        assertFalse(filter.isAllowed("http://b.example"));
+        assertFalse(filter.isAllowed("http://a.example"));
     }
 
     @Test
@@ -500,6 +699,14 @@ public class McpControllerTest {
         assertFalse(body, body.contains("secret"));
         assertFalse(body, body.contains("Exception"));
         assertFalse(body, body.contains("\tat "));
+    }
+
+    private static void restoreProperty(String name, String previous) {
+        if (previous == null) {
+            System.clearProperty(name);
+        } else {
+            System.setProperty(name, previous);
+        }
     }
 
     private static String repeat(char c, int n) {

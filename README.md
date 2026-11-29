@@ -71,7 +71,7 @@ The enterprise build contains a [Model Context Protocol](https://modelcontextpro
 | Property | Default | Meaning |
 | --- | --- | --- |
 | `mcp.enabled` | `false` | Set to `true` to register the endpoint. Only enable it on the gateway-fronted deployment; authentication, rate limiting and usage counting are done by the gateway. |
-| `mcp.allowed_origins` | _(empty)_ | Comma-separated browser origins allowed to call the endpoint. Requests without an `Origin` header are allowed; any other `Origin` gets 403. |
+| `mcp.allowed_origins` | _(empty)_ | Comma-separated browser origins allowed to call the endpoint, each a concrete `http(s)://host[:port]`; `*` and other wildcards fail startup. Requests without an `Origin` header are allowed; any other `Origin`, repeated `Origin` headers or a comma-joined value get 403. |
 | `mcp.max_request_bytes` | `65536` | Largest accepted request body; larger requests get 413. |
 
 Properties can be set in `config.properties` or as JVM system properties (e.g. `-Dmcp.enabled=true`).
