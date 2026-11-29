@@ -18,9 +18,12 @@ import java.util.Set;
  *     {@code false}. Only the gateway-fronted enterprise deployment should turn it on; the
  *     no-token public build ({@code -P public-api}) never scans the MCP package at all.</li>
  *     <li>{@value #ALLOWED_ORIGINS}: comma-separated browser origins (e.g.
- *     {@code https://www.oncokb.org}) allowed to call the endpoint. Requests without an
- *     {@code Origin} header (server-to-server MCP clients, the gateway) are always allowed;
- *     requests with any other {@code Origin} get 403. Default: none.</li>
+ *     {@code https://www.oncokb.org}) allowed to call the endpoint. Each entry must be exactly a
+ *     concrete {@code scheme://host[:port]} http(s) origin (no trailing slash, port 1-65535);
+ *     {@code *}, other wildcards and malformed entries are rejected at startup. Requests without
+ *     an {@code Origin} header (server-to-server MCP clients, the gateway) are always allowed;
+ *     requests with any other {@code Origin}, or repeated or comma-joined values, get 403.
+ *     Default: none.</li>
  *     <li>{@value #MAX_REQUEST_BYTES}: largest accepted request body. Default
  *     {@value #DEFAULT_MAX_REQUEST_BYTES}.</li>
  * </ul>
@@ -56,8 +59,9 @@ public final class McpSettings {
     }
 
     /**
-     * Parses the allowlist. Every entry must be a concrete {@code http} or {@code https} origin,
-     * {@code scheme://host[:port]} (one trailing slash is tolerated). Wildcards such as {@code *} or
+     * Parses the allowlist. Every trimmed entry must be, exactly as written, a concrete {@code http}
+     * or {@code https} origin {@code scheme://host[:port]} with no trailing slash and a port in
+     * 1-65535. Wildcards such as {@code *} or
      * {@code https://*.example.org}, paths, queries, fragments and user info are configuration errors
      * and throw, so a bad allowlist stops startup instead of silently widening access.
      */
@@ -69,7 +73,7 @@ public final class McpSettings {
                 if (trimmed.isEmpty()) {
                     continue;
                 }
-                String origin = normalizeOrigin(StringUtils.removeEnd(trimmed, "/"));
+                String origin = normalizeOrigin(trimmed);
                 if (origin == null) {
                     throw new IllegalArgumentException(ALLOWED_ORIGINS + " entry '" + trimmed
                         + "' is not a concrete http(s) origin of the form scheme://host[:port]");
@@ -106,6 +110,11 @@ public final class McpSettings {
             return null;
         }
         int port = uri.getPort();
+        String authority = uri.getRawAuthority();
+        if (port == 0 || port > 65535 || (port == -1 && authority != null && authority.endsWith(":"))) {
+            // java.net.URI does not range-check ports, and "host:" parses as no port at all.
+            return null;
+        }
         StringBuilder origin = new StringBuilder(scheme).append("://").append(host.toLowerCase(Locale.ROOT));
         boolean defaultPort = ("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443);
         if (port != -1 && !defaultPort) {

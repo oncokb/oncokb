@@ -49,7 +49,7 @@ public class McpControllerTest {
         controller.resourceRegistry = new StubResourceRegistry();
         controller.setMaxRequestBytes(MAX_BYTES);
         mvc = MockMvcBuilders.standaloneSetup(controller)
-            .addFilters(new McpOriginFilter(true, McpSettings.parseOrigins(ALLOWED_ORIGIN + "/")))
+            .addFilters(new McpOriginFilter(true, McpSettings.parseOrigins(ALLOWED_ORIGIN)))
             .build();
     }
 
@@ -132,6 +132,41 @@ public class McpControllerTest {
     }
 
     @Test
+    public void extraMembersOnRequestsAndNotificationsAreIgnored() throws Exception {
+        JsonNode response = rpcOk("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ping\",\"result\":{},\"error\":1,\"extra\":true}");
+        assertEquals(5, response.get("id").asInt());
+        assertEquals(0, response.get("result").size());
+        MockHttpServletResponse notification = perform(mcpPost("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"result\":{},\"extra\":[1]}"));
+        assertEquals(202, notification.getStatus());
+        assertEquals(0, notification.getContentAsByteArray().length);
+    }
+
+    @Test
+    public void repeatedOrCombinedProtocolVersionHeaderIsRejectedWith400() throws Exception {
+        String[] bodies = {
+            request(1, "ping", null),
+            request(1, "initialize", "{\"protocolVersion\":\"2025-11-25\"," + CLIENT + "}"),
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{}}",
+        };
+        for (String body : bodies) {
+            for (MockHttpServletRequestBuilder builder : Arrays.asList(
+                mcpPost(body).header("MCP-Protocol-Version", "2025-11-25", "2025-11-25"),
+                mcpPost(body).header("MCP-Protocol-Version", "2025-11-25", "2025-06-18"),
+                mcpPost(body).header("MCP-Protocol-Version", "2025-11-25, 2025-11-25"),
+                mcpPost(body).header("MCP-Protocol-Version", "2025-11-25,2025-06-18"))) {
+                MockHttpServletResponse response = perform(builder);
+                assertEquals(body, 400, response.getStatus());
+                JsonNode error = json(response);
+                assertEquals(body, -32600, error.at("/error/code").asInt());
+                assertTrue(body, error.at("/error/message").asText().startsWith("Multiple MCP-Protocol-Version values"));
+            }
+        }
+        // Optional whitespace around a single value is still accepted.
+        assertEquals(200, perform(mcpPost(request(1, "ping", null)).header("MCP-Protocol-Version", " 2025-11-25 ")).getStatus());
+    }
+
+    @Test
     public void unsupportedProtocolVersionHeaderIsRejectedWith400() throws Exception {
         MockHttpServletResponse response = perform(mcpPost(request(3, "tools/list", null)).header("MCP-Protocol-Version", "2025-06-18"));
         assertEquals(400, response.getStatus());
@@ -167,7 +202,7 @@ public class McpControllerTest {
 
     @Test
     public void notificationsWithStructuredParamsGet202() throws Exception {
-        for (String params : Arrays.asList("{\"requestId\":1}", "[1]", "{}")) {
+        for (String params : Arrays.asList("{\"requestId\":1}", "{}")) {
             MockHttpServletResponse response = perform(mcpPost("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":" + params + "}"));
             assertEquals(params, 202, response.getStatus());
             assertEquals(params, 0, response.getContentAsByteArray().length);
@@ -183,6 +218,8 @@ public class McpControllerTest {
             "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":\"x\"}",
             "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":null}",
             "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":true}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":[1]}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":[]}",
             "{\"jsonrpc\":2.0,\"method\":\"notifications/initialized\"}",
             "{\"method\":\"notifications/initialized\"}",
         };
@@ -199,9 +236,15 @@ public class McpControllerTest {
     public void clientResponsesGet202WithNoBody() throws Exception {
         String[] valid = {
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"result\":null}",
+            "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"result\":{\"_meta\":{},\"x\":1}}",
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-1,\"message\":\"User rejected\"}}",
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32603,\"message\":\"x\",\"data\":{\"a\":1}}}",
+            // error responses may omit id, use any JSON integer code, and carry extra members
+            "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":99999999999,\"message\":\"x\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":123456789012345678901234567890,\"message\":\"x\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":1,\"message\":\"x\",\"extra\":true}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{},\"extra\":true}",
         };
         for (String body : valid) {
             MockHttpServletResponse response = perform(mcpPost(body));
@@ -219,15 +262,21 @@ public class McpControllerTest {
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"message\":\"x\"}}",
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":\"1\",\"message\":\"x\"}}",
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":1.5,\"message\":\"x\"}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":99999999999,\"message\":\"x\"}}",
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":1}}",
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":1,\"message\":2}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":1,\"message\":\"x\",\"extra\":true}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":null}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":[]}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":\"ok\"}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":1}",
+            "{\"jsonrpc\":\"2.0\",\"result\":{},\"error\":{\"code\":1,\"message\":\"x\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":1,\"message\":\"x\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":{\"a\":1},\"error\":{\"code\":1,\"message\":\"x\"}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":1.5,\"error\":{\"code\":1,\"message\":\"x\"}}",
+            "{\"jsonrpc\":\"2.0\",\"error\":{\"message\":\"x\"}}",
             "{\"jsonrpc\":2.0,\"id\":5,\"result\":{}}",
             "{\"id\":5,\"result\":{}}",
             "{\"jsonrpc\":\"2.0\",\"result\":{}}",
             "{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ping\",\"result\":{}}",
         };
         for (String body : invalid) {
             MockHttpServletResponse response = perform(mcpPost(body));
@@ -470,7 +519,9 @@ public class McpControllerTest {
     public void wildcardAndNonConcreteAllowlistEntriesAreRejectedAtConfigTime() {
         for (String config : Arrays.asList("*", "https://www.oncokb.org,*", "https://*.oncokb.org", "null",
             "www.oncokb.org", "ftp://www.oncokb.org", "https://www.oncokb.org/path", "https://www.oncokb.org?x=1",
-            "https://user@www.oncokb.org", "https://", "file:///tmp", "https://www.oncokb.org#f")) {
+            "https://user@www.oncokb.org", "https://", "file:///tmp", "https://www.oncokb.org#f",
+            "https://www.oncokb.org/", "https://www.oncokb.org//", "https://www.oncokb.org:0", "https://www.oncokb.org:65536",
+            "https://www.oncokb.org:99999", "https://www.oncokb.org:", "https://www.oncokb.org:-1", "https://www.oncokb.org:99999999999")) {
             try {
                 McpSettings.parseOrigins(config);
                 fail("accepted " + config);
@@ -503,7 +554,9 @@ public class McpControllerTest {
 
     @Test
     public void defaultPortsAreNormalized() throws Exception {
-        McpOriginFilter filter = new McpOriginFilter(true, McpSettings.parseOrigins("https://a.example:443, http://b.example:8080"));
+        McpOriginFilter filter = new McpOriginFilter(true, McpSettings.parseOrigins("https://a.example:443, http://b.example:8080, http://c.example:1, https://d.example:65535"));
+        assertTrue(filter.isAllowed("http://c.example:1"));
+        assertTrue(filter.isAllowed("https://d.example:65535"));
         assertTrue(filter.isAllowed("https://a.example"));
         assertTrue(filter.isAllowed("https://A.example:443"));
         assertTrue(filter.isAllowed("http://b.example:8080"));
@@ -646,7 +699,7 @@ public class McpControllerTest {
     @Test
     public void settingsParsing() {
         assertEquals(new java.util.LinkedHashSet<>(Arrays.asList("https://a.example", "http://b.example:8080")),
-            McpSettings.parseOrigins(" https://A.example/ ,, http://b.example:8080 "));
+            McpSettings.parseOrigins(" https://A.example ,, http://b.example:8080 "));
         assertTrue(McpSettings.parseOrigins(null).isEmpty());
         String previous = System.getProperty(McpSettings.MAX_REQUEST_BYTES);
         try {

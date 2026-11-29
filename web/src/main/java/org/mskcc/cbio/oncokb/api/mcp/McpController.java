@@ -26,8 +26,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Iterator;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
@@ -127,20 +129,17 @@ public class McpController {
             return invalidRequest(id, "jsonrpc must be the string \"2.0\".");
         }
 
+        // A message with a method is a request (with id) or a notification (without); any other
+        // members are ignored. A method-less message with error or result is a response (the
+        // schema's JSONRPCErrorResponse / JSONRPCResultResponse).
         JsonNode methodNode = message.get("method");
-        boolean responseShaped = hasId && methodNode == null && (message.has("result") || message.has("error"));
+        boolean responseShaped = methodNode == null && (message.has("result") || message.has("error"));
         // Only a request's id can be echoed; for responses and notifications the error has no id.
         JsonNode errorId = responseShaped || !hasId ? null : id;
 
-        String headerVersion = httpRequest.getHeader(PROTOCOL_VERSION_HEADER);
-        if (headerVersion != null && !PROTOCOL_VERSION.equals(headerVersion.trim())) {
-            // Checked on every message, initialize included: the transport requires 400 for any
-            // invalid or unsupported MCP-Protocol-Version. Negotiation itself uses params.protocolVersion.
-            ObjectNode error = JsonRpc.error(mapper, errorId, JsonRpc.INVALID_REQUEST, "Unsupported " + PROTOCOL_VERSION_HEADER + ": " + headerVersion);
-            ObjectNode data = ((ObjectNode) error.get("error")).putObject("data");
-            data.putArray("supported").add(PROTOCOL_VERSION);
-            data.put("requested", headerVersion);
-            return json(HttpStatus.BAD_REQUEST, error);
+        ResponseEntity<byte[]> versionRejection = checkProtocolVersionHeader(httpRequest, errorId);
+        if (versionRejection != null) {
+            return versionRejection;
         }
 
         if (methodNode == null) {
@@ -158,17 +157,14 @@ public class McpController {
         if (!methodNode.isTextual()) {
             return invalidRequest(errorId, "method must be a string.");
         }
-        if (message.has("result") || message.has("error")) {
-            return invalidRequest(errorId, "a request or notification must not carry result or error.");
-        }
         String method = methodNode.asText();
 
         if (!hasId) {
             // Notification (notifications/initialized, notifications/cancelled, ...). None need any
             // action from a stateless server, and a valid notification never gets a response body.
             JsonNode notificationParams = message.get("params");
-            if (notificationParams != null && !notificationParams.isObject() && !notificationParams.isArray()) {
-                return invalidRequest(null, "params must be an object or an array.");
+            if (notificationParams != null && !notificationParams.isObject()) {
+                return invalidRequest(null, "params must be an object.");
             }
             return accepted();
         }
@@ -373,14 +369,17 @@ public class McpController {
     }
 
     /**
-     * Validates a response-shaped message (id plus result or error): exactly one of result and error,
-     * and an error must be {code: integer, message: string, data?}. Returns the problem, or null.
+     * Validates a response-shaped message against the 2025-11-25 schema: exactly one of result and
+     * error. An error response may omit id; its error must have an integer code (any size) and a
+     * string message, and may carry data or other members. A result response needs an id and an
+     * object result. Any id supplied was already checked to be a string or integer. Returns the
+     * problem, or null.
      */
     private static String responseProblem(JsonNode message) {
         boolean hasResult = message.has("result");
         boolean hasError = message.has("error");
-        if (hasResult == hasError) {
-            return "a response must have exactly one of result and error.";
+        if (hasResult && hasError) {
+            return "a response must not have both result and error.";
         }
         if (hasError) {
             JsonNode error = message.get("error");
@@ -388,22 +387,53 @@ public class McpController {
                 return "error must be an object.";
             }
             JsonNode code = error.get("code");
-            if (code == null || !code.isIntegralNumber() || !code.canConvertToInt()) {
+            if (code == null || !code.isIntegralNumber()) {
                 return "error.code must be an integer.";
             }
             JsonNode errorMessage = error.get("message");
             if (errorMessage == null || !errorMessage.isTextual()) {
                 return "error.message must be a string.";
             }
-            Iterator<String> fields = error.fieldNames();
-            while (fields.hasNext()) {
-                String field = fields.next();
-                if (!"code".equals(field) && !"message".equals(field) && !"data".equals(field)) {
-                    return "error has unexpected member '" + field + "'.";
-                }
-            }
+            return null;
+        }
+        if (!message.has("id")) {
+            return "a result response must have an id.";
+        }
+        if (!message.get("result").isObject()) {
+            return "result must be an object.";
         }
         return null;
+    }
+
+    /**
+     * When an MCP-Protocol-Version header is sent it must be exactly one header carrying exactly
+     * one supported version. Checked on every message, initialize included: the transport requires
+     * 400 for any invalid or unsupported value. Negotiation itself uses params.protocolVersion.
+     * Returns the 400 response, or null when the header is absent or valid.
+     */
+    private ResponseEntity<byte[]> checkProtocolVersionHeader(HttpServletRequest httpRequest, JsonNode errorId) throws IOException {
+        List<String> values = new ArrayList<>();
+        Enumeration headers = httpRequest.getHeaders(PROTOCOL_VERSION_HEADER);
+        while (headers != null && headers.hasMoreElements()) {
+            values.add(String.valueOf(headers.nextElement()));
+        }
+        if (values.isEmpty()) {
+            String single = httpRequest.getHeader(PROTOCOL_VERSION_HEADER);
+            if (single == null) {
+                return null;
+            }
+            values.add(single);
+        }
+        String requested = String.join(", ", values);
+        if (values.size() == 1 && values.get(0).indexOf(',') < 0 && PROTOCOL_VERSION.equals(values.get(0).trim())) {
+            return null;
+        }
+        String reason = values.size() > 1 || requested.indexOf(',') >= 0 ? "Multiple " + PROTOCOL_VERSION_HEADER + " values" : "Unsupported " + PROTOCOL_VERSION_HEADER;
+        ObjectNode error = JsonRpc.error(mapper, errorId, JsonRpc.INVALID_REQUEST, reason + ": " + requested);
+        ObjectNode data = ((ObjectNode) error.get("error")).putObject("data");
+        data.putArray("supported").add(PROTOCOL_VERSION);
+        data.put("requested", requested);
+        return json(HttpStatus.BAD_REQUEST, error);
     }
 
     private ResponseEntity<byte[]> invalidRequest(JsonNode id, String problem) throws IOException {
