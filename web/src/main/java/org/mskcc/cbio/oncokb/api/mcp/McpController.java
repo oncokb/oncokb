@@ -66,13 +66,17 @@ public class McpController {
         + "Use the annotate_* tools to get the oncogenicity, mutation effect, levels of evidence, and treatments for a somatic or germline alteration in a tumor type. "
         + "Tumor types use OncoTree codes or names. "
         + "Use the levels* tools to learn what each level of evidence means, and info for the data version. "
-        + "Answer only from what OncoKB returns, and cite the dataVersion. "
-        + "Annotation results include an oncokbLinks object with oncokb.org page links for the gene, alteration, and cancer type; include them in your answer.";
+        + "Annotation tools return a compact summary with the top treatments by default; pass detail=full only when the complete annotation is needed. "
+        + "Gene list tools are filtered and paged; use hugoSymbols/geneTypes filters and nextOffset instead of fetching everything. "
+        + "Answer only from what OncoKB returns. Every result has a provenance object: cite its dataVersion and citation, include its oncokbLinks (oncokb.org gene, alteration, and cancer type pages) in your answer, and keep its research-use disclaimer. "
+        + "If a result has a truncation object, say that the result was cut and how.";
 
     // Built the same way as Spring MVC's Jackson converter, so tool output matches REST responses.
     private final ObjectMapper mapper = Jackson2ObjectMapperBuilder.json().build();
 
     private int maxRequestBytes = McpSettings.maxRequestBytes();
+
+    private int maxResultBytes = McpSettings.maxResultBytes();
 
     @Autowired
     McpToolRegistry toolRegistry;
@@ -82,6 +86,10 @@ public class McpController {
 
     void setMaxRequestBytes(int maxRequestBytes) {
         this.maxRequestBytes = maxRequestBytes;
+    }
+
+    void setMaxResultBytes(int maxResultBytes) {
+        this.maxResultBytes = maxResultBytes;
     }
 
     @RequestMapping(value = "/mcp", method = RequestMethod.POST)
@@ -297,7 +305,7 @@ public class McpController {
         ObjectNode result;
         try {
             McpArguments arguments = new McpArguments(argumentsNode, McpSchema.propertyNames(tool.inputSchema));
-            result = McpToolResult.success(mapper, mapper.valueToTree(tool.handler.call(arguments)));
+            result = McpToolResult.success(mapper, shapeResult(tool.handler.call(arguments)));
             LOG.info("MCP tools/call {} succeeded in {} ms", tool.name, System.currentTimeMillis() - start);
         } catch (McpToolException | ApiHttpErrorException e) {
             // Bad arguments, or a 4xx-style validation error from the shared REST service code. MCP
@@ -310,6 +318,24 @@ public class McpController {
             LOG.error("MCP tools/call {} failed in {} ms", tool.name, System.currentTimeMillis() - start, e);
         }
         return JsonRpc.result(mapper, id, result);
+    }
+
+    /**
+     * Turns a handler's return value into the payload sent to the client: always a JSON object
+     * (any other value is wrapped as {@code {"result": value}}), with provenance (see
+     * {@link McpProvenance}), cut to the result size cap (see {@link McpResultCap}).
+     */
+    private ObjectNode shapeResult(Object value) throws Exception {
+        JsonNode tree = mapper.valueToTree(value);
+        ObjectNode payload;
+        if (tree != null && tree.isObject()) {
+            payload = (ObjectNode) tree;
+        } else {
+            payload = mapper.createObjectNode();
+            payload.set("result", tree == null ? mapper.nullNode() : tree);
+        }
+        McpProvenance.apply(payload, toolRegistry.currentDataVersion());
+        return McpResultCap.apply(mapper, payload, maxResultBytes);
     }
 
     private ObjectNode listResources() {

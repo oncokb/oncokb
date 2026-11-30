@@ -138,6 +138,35 @@ final class McpArguments {
         return result;
     }
 
+    /**
+     * Reads a list of strings given as a JSON array or as a comma-separated string. Blank items
+     * are dropped; a missing argument reads as null.
+     */
+    List<String> stringList(String name) throws McpToolException {
+        JsonNode value = value(name);
+        if (value == null) {
+            return null;
+        }
+        List<String> items = new ArrayList<>();
+        if (value.isArray()) {
+            for (JsonNode item : value) {
+                if (!item.isValueNode()) {
+                    throw new McpToolException("Argument '" + name + "' must be an array of strings.");
+                }
+                items.add(item.asText());
+            }
+        } else {
+            items.addAll(Arrays.asList(string(name).split(",")));
+        }
+        List<String> result = new ArrayList<>();
+        for (String item : items) {
+            if (!item.trim().isEmpty()) {
+                result.add(item.trim());
+            }
+        }
+        return result;
+    }
+
     private <E extends Enum<E>> E toEnum(String name, String text, Class<E> type) throws McpToolException {
         try {
             return Enum.valueOf(type, text);

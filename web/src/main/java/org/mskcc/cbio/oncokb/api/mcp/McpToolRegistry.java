@@ -1,20 +1,22 @@
 package org.mskcc.cbio.oncokb.api.mcp;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.mskcc.cbio.oncokb.apiModels.GeneticType;
 import org.mskcc.cbio.oncokb.cache.CacheFetcher;
 import org.mskcc.cbio.oncokb.model.CopyNumberAlterationType;
+import org.mskcc.cbio.oncokb.model.GeneType;
 import org.mskcc.cbio.oncokb.model.InheritanceMechanism;
 import org.mskcc.cbio.oncokb.model.GermlineIndicatorQueryResp;
 import org.mskcc.cbio.oncokb.model.LevelOfEvidence;
-import org.mskcc.cbio.oncokb.model.Query;
 import org.mskcc.cbio.oncokb.model.SomaticIndicatorQueryResp;
 import org.mskcc.cbio.oncokb.model.StructuralVariantType;
 import org.mskcc.cbio.oncokb.service.CancerGeneService;
 import org.mskcc.cbio.oncokb.service.GermlineAnnotationService;
 import org.mskcc.cbio.oncokb.service.SomaticAnnotationService;
 import org.mskcc.cbio.oncokb.util.LevelUtils;
+import org.mskcc.cbio.oncokb.util.MainUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
@@ -22,17 +24,21 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.PostConstruct;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
  * The MCP tools. There is one tool for each {@code @PublicApi} GET endpoint of the REST API
  * (plain-text .txt variants excluded), and each tool calls the same service the REST controller
- * uses, so results match REST.
+ * uses, so results match REST. The MCP layer then shapes the REST body (see {@link McpCompaction}):
+ * annotations are compact unless {@code detail=full} is passed, and gene lists are filtered and
+ * paged. REST responses are not changed.
  * <p>
  * When a {@code @PublicApi} endpoint is added or changed, update the matching tool here.
  */
@@ -50,9 +56,20 @@ public class McpToolRegistry {
     private static final String HGVSC = "HGVS cDNA format following HGVS nomenclature. Example: EGFR:c.2369C>T";
     private static final String VERSION = "The data version";
     private static final String DEFAULT_REFERENCE_GENOME = "GRCh37";
-    // Name of the field added to annotation results. It is not a REST response field.
-    static final String LINKS_FIELD = "oncokbLinks";
-    private static final String LINKS_NOTE = " The result adds an " + LINKS_FIELD + " object with links to the oncokb.org gene, alteration, and cancer type pages; share them with the user so they can read the full curation.";
+    // Name of the links object inside the provenance object. It is not a REST response field.
+    static final String LINKS_FIELD = McpProvenance.LINKS_FIELD;
+    private static final String LINKS_NOTE = " By default the result is a compact summary: the resolved query, oncogenic/pathogenic call, mutation effect, hotspot and VUS flags, highest sensitive/resistance/diagnostic/prognostic/FDA levels, short summaries, and the top treatments ordered by level (treatmentLimit, default "
+        + McpCompaction.DEFAULT_TREATMENT_LIMIT + "), with treatmentsTotal/treatmentsReturned/treatmentsTruncated counts. Pass detail=\"full\" for the complete OncoKB annotation (still subject to the result size cap; a cut result has a truncation object). "
+        + "The provenance object has the data version, " + LINKS_FIELD + " links to the oncokb.org gene, alteration, and cancer type pages (share them with the user so they can read the full curation), the citation, and the research-use disclaimer.";
+    private static final String DETAIL = "compact (default): summary with the top treatments. full: the complete OncoKB annotation, as the REST API returns it.";
+    private static final String TREATMENT_LIMIT = "With detail=compact, the maximum number of treatments to return, most important level first (LEVEL_1/LEVEL_R1 down to LEVEL_R2). Default "
+        + McpCompaction.DEFAULT_TREATMENT_LIMIT + ".";
+    private static final String PAGE_LIMIT = "Maximum number of genes to return. Default " + McpCompaction.DEFAULT_PAGE_LIMIT + ", maximum " + McpCompaction.MAX_PAGE_LIMIT + ".";
+    private static final String PAGE_OFFSET = "Number of matching genes to skip, for paging. Use nextOffset from the previous page. Default 0.";
+    private static final String HUGO_SYMBOLS = "Only return these genes (case-insensitive; gene aliases match too). A JSON array or a comma-separated string. Example: [\"BRAF\", \"KRAS\"]";
+    private static final String GENE_TYPES = "Only return genes of these types. ONCOGENE_AND_TSG is its own type, so ask for [\"ONCOGENE\", \"ONCOGENE_AND_TSG\"] to get every gene that acts as an oncogene.";
+    private static final String GENE_LIST_NOTE = " Filtered and paged on the server: the result states total (after filters), totalUnfiltered, offset, limit, returned, hasMore and nextOffset, and each gene has a genePage link where OncoKB has a gene page. A provenance object gives the data version, citation and research-use disclaimer.";
+    static final String CANCER_GENES_PAGE = OncoKBPageLinks.BASE_URL + "/cancer-genes";
 
     // Built the same way as Spring MVC's Jackson converter, so results match REST responses.
     private final ObjectMapper mapper = Jackson2ObjectMapperBuilder.json().build();
@@ -89,8 +106,10 @@ public class McpToolRegistry {
                 .integer("proteinStart", "Protein Start. Example: 600")
                 .integer("proteinEnd", "Protein End. Example: 600")
                 .string("tumorType", TUMOR_TYPE)
-                .string("evidenceType", EVIDENCE_TYPE),
-            args -> withLinks(somaticAnnotationService.annotateMutationByProteinChange(
+                .string("evidenceType", EVIDENCE_TYPE)
+                .stringEnumWithDefault("detail", DETAIL, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_FULL)
+                .integer("treatmentLimit", TREATMENT_LIMIT, McpCompaction.DEFAULT_TREATMENT_LIMIT, 0, McpCompaction.MAX_TREATMENT_LIMIT),
+            args -> somatic(args, () -> somaticAnnotationService.annotateMutationByProteinChange(
                 args.string("hugoSymbol"),
                 args.integer("entrezGeneId"),
                 args.string("alteration"),
@@ -99,7 +118,7 @@ public class McpToolRegistry {
                 args.integer("proteinStart"),
                 args.integer("proteinEnd"),
                 args.string("tumorType"),
-                args.string("evidenceType")), GeneticType.SOMATIC));
+                args.string("evidenceType"))));
 
         // GET /annotate/mutations/byGenomicChange
         add(registered, "annotate_mutations_byGenomicChange", "Annotate mutation by genomic change." + LINKS_NOTE,
@@ -108,12 +127,14 @@ public class McpToolRegistry {
                 .string("referenceGenome", REFERENCE_GENOME, DEFAULT_REFERENCE_GENOME)
                 .string("tumorType", TUMOR_TYPE)
                 .string("evidenceType", EVIDENCE_TYPE)
-                .required("genomicLocation"),
-            args -> withLinks(somaticAnnotationService.annotateMutationByGenomicChange(
+                .required("genomicLocation")
+                .stringEnumWithDefault("detail", DETAIL, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_FULL)
+                .integer("treatmentLimit", TREATMENT_LIMIT, McpCompaction.DEFAULT_TREATMENT_LIMIT, 0, McpCompaction.MAX_TREATMENT_LIMIT),
+            args -> somatic(args, () -> somaticAnnotationService.annotateMutationByGenomicChange(
                 args.requiredString("genomicLocation"),
                 args.string("referenceGenome", DEFAULT_REFERENCE_GENOME),
                 args.string("tumorType"),
-                args.string("evidenceType")), GeneticType.SOMATIC));
+                args.string("evidenceType"))));
 
         // GET /annotate/mutations/byHGVSg
         add(registered, "annotate_mutations_byHGVSg", "Annotate mutation by HGVSg." + LINKS_NOTE,
@@ -122,12 +143,14 @@ public class McpToolRegistry {
                 .string("referenceGenome", REFERENCE_GENOME, DEFAULT_REFERENCE_GENOME)
                 .string("tumorType", TUMOR_TYPE)
                 .string("evidenceType", EVIDENCE_TYPE)
-                .required("hgvsg"),
-            args -> withLinks(somaticAnnotationService.annotateMutationByHGVSg(
+                .required("hgvsg")
+                .stringEnumWithDefault("detail", DETAIL, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_FULL)
+                .integer("treatmentLimit", TREATMENT_LIMIT, McpCompaction.DEFAULT_TREATMENT_LIMIT, 0, McpCompaction.MAX_TREATMENT_LIMIT),
+            args -> somatic(args, () -> somaticAnnotationService.annotateMutationByHGVSg(
                 args.requiredString("hgvsg"),
                 args.string("referenceGenome", DEFAULT_REFERENCE_GENOME),
                 args.string("tumorType"),
-                args.string("evidenceType")), GeneticType.SOMATIC));
+                args.string("evidenceType"))));
 
         // GET /annotate/mutations/byHGVSc
         add(registered, "annotate_mutations_byHGVSc", "Annotate mutation by HGVSc." + LINKS_NOTE,
@@ -135,11 +158,13 @@ public class McpToolRegistry {
                 .string("hgvsc", HGVSC)
                 .string("referenceGenome", REFERENCE_GENOME, DEFAULT_REFERENCE_GENOME)
                 .string("tumorType", TUMOR_TYPE)
-                .required("hgvsc"),
-            args -> withLinks(somaticAnnotationService.annotateMutationByHGVSc(
+                .required("hgvsc")
+                .stringEnumWithDefault("detail", DETAIL, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_FULL)
+                .integer("treatmentLimit", TREATMENT_LIMIT, McpCompaction.DEFAULT_TREATMENT_LIMIT, 0, McpCompaction.MAX_TREATMENT_LIMIT),
+            args -> somatic(args, () -> somaticAnnotationService.annotateMutationByHGVSc(
                 args.requiredString("hgvsc"),
                 args.string("referenceGenome", DEFAULT_REFERENCE_GENOME),
-                args.string("tumorType")), GeneticType.SOMATIC));
+                args.string("tumorType"))));
 
         // GET /annotate/copyNumberAlterations
         add(registered, "annotate_copyNumberAlterations", "Annotate copy number alteration." + LINKS_NOTE,
@@ -151,14 +176,16 @@ public class McpToolRegistry {
                 .string("referenceGenome", REFERENCE_GENOME, DEFAULT_REFERENCE_GENOME)
                 .string("tumorType", TUMOR_TYPE)
                 .string("evidenceType", EVIDENCE_TYPE)
-                .required("copyNameAlterationType"),
-            args -> withLinks(somaticAnnotationService.annotateCopyNumberAlteration(
+                .required("copyNameAlterationType")
+                .stringEnumWithDefault("detail", DETAIL, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_FULL)
+                .integer("treatmentLimit", TREATMENT_LIMIT, McpCompaction.DEFAULT_TREATMENT_LIMIT, 0, McpCompaction.MAX_TREATMENT_LIMIT),
+            args -> somatic(args, () -> somaticAnnotationService.annotateCopyNumberAlteration(
                 args.string("hugoSymbol"),
                 args.integer("entrezGeneId"),
                 args.requiredEnum("copyNameAlterationType", CopyNumberAlterationType.class),
                 args.string("referenceGenome", DEFAULT_REFERENCE_GENOME),
                 args.string("tumorType"),
-                args.string("evidenceType")), GeneticType.SOMATIC));
+                args.string("evidenceType"))));
 
         // GET /annotate/structuralVariants
         add(registered, "annotate_structuralVariants", "Annotate structural variant." + LINKS_NOTE,
@@ -172,8 +199,10 @@ public class McpToolRegistry {
                 .string("referenceGenome", REFERENCE_GENOME, DEFAULT_REFERENCE_GENOME)
                 .string("tumorType", TUMOR_TYPE)
                 .string("evidenceType", EVIDENCE_TYPE)
-                .required("structuralVariantType"),
-            args -> withLinks(somaticAnnotationService.annotateStructuralVariant(
+                .required("structuralVariantType")
+                .stringEnumWithDefault("detail", DETAIL, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_FULL)
+                .integer("treatmentLimit", TREATMENT_LIMIT, McpCompaction.DEFAULT_TREATMENT_LIMIT, 0, McpCompaction.MAX_TREATMENT_LIMIT),
+            args -> somatic(args, () -> somaticAnnotationService.annotateStructuralVariant(
                 args.string("hugoSymbolA"),
                 args.integer("entrezGeneIdA"),
                 args.string("hugoSymbolB"),
@@ -182,7 +211,7 @@ public class McpToolRegistry {
                 args.bool("isFunctionalFusion", false),
                 args.string("referenceGenome", DEFAULT_REFERENCE_GENOME),
                 args.string("tumorType"),
-                args.string("evidenceType")), GeneticType.SOMATIC));
+                args.string("evidenceType"))));
 
         // GET /annotate/germline/mutations/byGenomicChange
         add(registered, "annotate_germline_mutations_byGenomicChange", "Annotate germline mutation by genomic change." + LINKS_NOTE,
@@ -190,11 +219,13 @@ public class McpToolRegistry {
                 .string("genomicLocation", GENOMIC_LOCATION)
                 .string("referenceGenome", REFERENCE_GENOME, DEFAULT_REFERENCE_GENOME)
                 .string("tumorType", TUMOR_TYPE)
-                .required("genomicLocation"),
-            args -> withLinks(germlineAnnotationService.annotateMutationByGenomicChange(
+                .required("genomicLocation")
+                .stringEnumWithDefault("detail", DETAIL, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_FULL)
+                .integer("treatmentLimit", TREATMENT_LIMIT, McpCompaction.DEFAULT_TREATMENT_LIMIT, 0, McpCompaction.MAX_TREATMENT_LIMIT),
+            args -> germline(args, () -> germlineAnnotationService.annotateMutationByGenomicChange(
                 args.requiredString("genomicLocation"),
                 args.string("referenceGenome", DEFAULT_REFERENCE_GENOME),
-                args.string("tumorType")), GeneticType.GERMLINE));
+                args.string("tumorType"))));
 
         // GET /annotate/germline/mutations/byHGVSg
         add(registered, "annotate_germline_mutations_byHGVSg", "Annotate germline mutation by HGVSg." + LINKS_NOTE,
@@ -202,11 +233,13 @@ public class McpToolRegistry {
                 .string("hgvsg", HGVSG)
                 .string("referenceGenome", REFERENCE_GENOME, DEFAULT_REFERENCE_GENOME)
                 .string("tumorType", TUMOR_TYPE)
-                .required("hgvsg"),
-            args -> withLinks(germlineAnnotationService.annotateMutationByHGVSg(
+                .required("hgvsg")
+                .stringEnumWithDefault("detail", DETAIL, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_FULL)
+                .integer("treatmentLimit", TREATMENT_LIMIT, McpCompaction.DEFAULT_TREATMENT_LIMIT, 0, McpCompaction.MAX_TREATMENT_LIMIT),
+            args -> germline(args, () -> germlineAnnotationService.annotateMutationByHGVSg(
                 args.requiredString("hgvsg"),
                 args.string("referenceGenome", DEFAULT_REFERENCE_GENOME),
-                args.string("tumorType")), GeneticType.GERMLINE));
+                args.string("tumorType"))));
 
         // GET /annotate/germline/mutations/byHGVSc
         add(registered, "annotate_germline_mutations_byHGVSc", "Annotate germline mutation by HGVSc." + LINKS_NOTE,
@@ -215,12 +248,14 @@ public class McpToolRegistry {
                 .string("referenceGenome", REFERENCE_GENOME, DEFAULT_REFERENCE_GENOME)
                 .string("tumorType", TUMOR_TYPE)
                 .stringEnumArray("inheritanceMechanisms", "List of inheritance mechanisms used to filter the returned genomic indicators. The special value CARRIER is matched against the genomic indicator name rather than the inheritance mechanism. Example: [\"AUTOSOMAL_DOMINANT\", \"CARRIER\"]", InheritanceMechanism.class)
-                .required("hgvsc"),
-            args -> withLinks(germlineAnnotationService.annotateMutationByHGVSc(
+                .required("hgvsc")
+                .stringEnumWithDefault("detail", DETAIL, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_COMPACT, McpCompaction.DETAIL_FULL)
+                .integer("treatmentLimit", TREATMENT_LIMIT, McpCompaction.DEFAULT_TREATMENT_LIMIT, 0, McpCompaction.MAX_TREATMENT_LIMIT),
+            args -> germline(args, () -> germlineAnnotationService.annotateMutationByHGVSc(
                 args.requiredString("hgvsc"),
                 args.string("referenceGenome", DEFAULT_REFERENCE_GENOME),
                 args.string("tumorType"),
-                args.enumList("inheritanceMechanisms", InheritanceMechanism.class)), GeneticType.GERMLINE));
+                args.enumList("inheritanceMechanisms", InheritanceMechanism.class))));
 
         // GET /info
         add(registered, "info", "Get OncoKB information: data version, app version, OncoTree version, and levels.",
@@ -240,21 +275,41 @@ public class McpToolRegistry {
             args -> levelDescriptions(LevelUtils.getDiagnosticLevels()));
 
         // GET /utils/cancerGeneList
-        add(registered, "utils_cancerGeneList", "Get cancer gene list.",
-            McpSchema.object()
-                .string("version", VERSION),
-            args -> body(cancerGeneService.getCancerGeneList(args.string("version"))));
-
-        // GET /utils/allCuratedGenes
-        add(registered, "utils_allCuratedGenes", "Get list of genes OncoKB curated.",
+        add(registered, "utils_cancerGeneList", "Get cancer gene list." + GENE_LIST_NOTE,
             McpSchema.object()
                 .string("version", VERSION)
-                .bool("includeEvidence", "Include gene summary and background", true)
-                .string("hugoSymbol", "The gene symbol used in Human Genome Organisation. Gene aliases are accepted. The symbol is case-sensitive. When specified, only the curated gene matching this symbol is returned. Only supported for the latest data version, so it may be combined with version only when that version is the latest. Example: BRAF"),
-            args -> body(cancerGeneService.getAllCuratedGenes(
-                args.string("version"),
-                args.bool("includeEvidence", true),
-                args.string("hugoSymbol"))));
+                .stringArray("hugoSymbols", HUGO_SYMBOLS)
+                .stringEnumArray("geneTypes", GENE_TYPES, GeneType.class)
+                .integer("limit", PAGE_LIMIT, McpCompaction.DEFAULT_PAGE_LIMIT, 1, McpCompaction.MAX_PAGE_LIMIT)
+                .integer("offset", PAGE_OFFSET, 0, 0, Integer.MAX_VALUE),
+            args -> {
+                McpCompaction.GenePage page = genePage(args, false);
+                String version = args.string("version");
+                ObjectNode result = McpCompaction.pageGenes(mapper.valueToTree(body(cancerGeneService.getCancerGeneList(version))), page,
+                    gene -> gene.path("oncokbAnnotated").asBoolean(false));
+                return geneListProvenance(result, version, Collections.singletonMap("cancerGeneList", CANCER_GENES_PAGE));
+            });
+
+        // GET /utils/allCuratedGenes
+        add(registered, "utils_allCuratedGenes", "Get list of genes OncoKB curated. Gene summary and background are left out unless includeEvidence is true." + GENE_LIST_NOTE,
+            McpSchema.object()
+                .string("version", VERSION)
+                .bool("includeEvidence", "Include gene summary and background. Default false for MCP (the REST endpoint defaults to true), to keep results small.", false)
+                .string("hugoSymbol", "The gene symbol used in Human Genome Organisation. Gene aliases are accepted. The symbol is case-sensitive. When specified, only the curated gene matching this symbol is returned. Only supported for the latest data version, so it may be combined with version only when that version is the latest. Example: BRAF")
+                .stringArray("hugoSymbols", HUGO_SYMBOLS)
+                .stringEnumArray("geneTypes", GENE_TYPES, GeneType.class)
+                .integer("limit", PAGE_LIMIT, McpCompaction.DEFAULT_PAGE_LIMIT, 1, McpCompaction.MAX_PAGE_LIMIT)
+                .integer("offset", PAGE_OFFSET, 0, 0, Integer.MAX_VALUE),
+            args -> {
+                boolean includeEvidence = args.bool("includeEvidence", false);
+                McpCompaction.GenePage page = genePage(args, includeEvidence);
+                String version = args.string("version");
+                ObjectNode result = McpCompaction.pageGenes(mapper.valueToTree(body(cancerGeneService.getAllCuratedGenes(
+                    version,
+                    includeEvidence,
+                    args.string("hugoSymbol")))), page, gene -> true);
+                return geneListProvenance(result, version, Collections.<String, String>emptyMap());
+            });
 
         tools = Collections.unmodifiableMap(registered);
     }
@@ -267,25 +322,86 @@ public class McpToolRegistry {
         return name == null ? null : tools.get(name);
     }
 
-    private ObjectNode withLinks(SomaticIndicatorQueryResp response, GeneticType geneticType) {
-        return withLinks(response, response.getQuery(), response.getGeneExist(), geneticType);
-    }
-
-    private ObjectNode withLinks(GermlineIndicatorQueryResp response, GeneticType geneticType) {
-        return withLinks(response, response.getQuery(), response.getGeneExist(), geneticType);
+    /**
+     * The tool's data version when nothing in the result says otherwise: the loaded OncoKB data
+     * version, or null if it cannot be read.
+     */
+    String currentDataVersion() {
+        try {
+            return MainUtils.getDataVersion();
+        } catch (RuntimeException | LinkageError e) {
+            // No loaded data (e.g. the cache failed to initialize); provenance says "unknown".
+            return null;
+        }
     }
 
     /**
-     * Returns the REST response body with an added {@link #LINKS_FIELD} object of oncokb.org page
-     * links (see {@link OncoKBPageLinks}).
+     * Runs a service call that returns a REST response body. Lets handlers validate the MCP-only
+     * arguments before calling the service.
      */
-    private ObjectNode withLinks(Object response, Query query, Boolean geneExist, GeneticType geneticType) {
-        ObjectNode body = mapper.valueToTree(response);
-        ObjectNode links = body.putObject(LINKS_FIELD);
-        for (Map.Entry<String, String> link : OncoKBPageLinks.forAnnotation(query, geneExist, geneticType).entrySet()) {
-            links.put(link.getKey(), link.getValue());
+    interface ServiceCall<T> {
+        T get() throws Exception;
+    }
+
+    private ObjectNode somatic(McpArguments args, ServiceCall<SomaticIndicatorQueryResp> call) throws Exception {
+        AnnotationShape shape = new AnnotationShape(args);
+        SomaticIndicatorQueryResp response = call.get();
+        return shape.apply(mapper.valueToTree(response),
+            OncoKBPageLinks.forAnnotation(response.getQuery(), response.getGeneExist(), GeneticType.SOMATIC));
+    }
+
+    private ObjectNode germline(McpArguments args, ServiceCall<GermlineIndicatorQueryResp> call) throws Exception {
+        AnnotationShape shape = new AnnotationShape(args);
+        GermlineIndicatorQueryResp response = call.get();
+        return shape.apply(mapper.valueToTree(response),
+            OncoKBPageLinks.forAnnotation(response.getQuery(), response.getGeneExist(), GeneticType.GERMLINE));
+    }
+
+    /**
+     * The detail and treatmentLimit arguments of an annotation tool.
+     */
+    static final class AnnotationShape {
+        final String detail;
+        final int treatmentLimit;
+
+        AnnotationShape(McpArguments args) throws McpToolException {
+            detail = McpCompaction.detail(args.string("detail"));
+            treatmentLimit = McpCompaction.boundedTreatmentLimit(args.integer("treatmentLimit"));
         }
-        return body;
+
+        /**
+         * Shapes an annotation REST body and starts its provenance with the oncokb.org links (see
+         * {@link OncoKBPageLinks}).
+         */
+        ObjectNode apply(JsonNode body, Map<String, String> links) {
+            ObjectNode shaped = McpCompaction.DETAIL_FULL.equals(detail)
+                ? McpCompaction.fullAnnotation(body)
+                : McpCompaction.compactAnnotation(body, treatmentLimit);
+            return McpProvenance.withLinks(shaped, links);
+        }
+    }
+
+    private static McpCompaction.GenePage genePage(McpArguments args, boolean includeEvidence) throws McpToolException {
+        List<GeneType> geneTypes = args.enumList("geneTypes", GeneType.class);
+        List<String> geneTypeNames = new ArrayList<>();
+        if (geneTypes != null) {
+            for (GeneType geneType : geneTypes) {
+                geneTypeNames.add(geneType.name());
+            }
+        }
+        return new McpCompaction.GenePage(args.stringList("hugoSymbols"), geneTypeNames, args.integer("limit"), args.integer("offset"), includeEvidence);
+    }
+
+    /**
+     * Starts a gene list result's provenance: the requested data version, if one was given, and
+     * the list's oncokb.org page links.
+     */
+    private static ObjectNode geneListProvenance(ObjectNode result, String version, Map<String, String> links) {
+        McpProvenance.withLinks(result, links);
+        if (version != null && !version.trim().isEmpty()) {
+            ((ObjectNode) result.get(McpProvenance.FIELD)).put("dataVersion", version.trim());
+        }
+        return result;
     }
 
     /**

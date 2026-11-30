@@ -33,6 +33,8 @@ public final class McpSettings {
     public static final String ALLOWED_ORIGINS = "mcp.allowed_origins";
     public static final String MAX_REQUEST_BYTES = "mcp.max_request_bytes";
     static final int DEFAULT_MAX_REQUEST_BYTES = 64 * 1024;
+    public static final String MAX_RESULT_BYTES = "mcp.max_result_bytes";
+    static final int DEFAULT_MAX_RESULT_BYTES = 32 * 1024;
 
     private McpSettings() {
     }
@@ -46,15 +48,23 @@ public final class McpSettings {
     }
 
     public static int maxRequestBytes() {
-        String value = StringUtils.trimToNull(PropertiesUtils.getProperties(MAX_REQUEST_BYTES));
+        return positiveInt(MAX_REQUEST_BYTES, DEFAULT_MAX_REQUEST_BYTES);
+    }
+
+    public static int maxResultBytes() {
+        return positiveInt(MAX_RESULT_BYTES, DEFAULT_MAX_RESULT_BYTES);
+    }
+
+    private static int positiveInt(String property, int defaultValue) {
+        String value = StringUtils.trimToNull(PropertiesUtils.getProperties(property));
         if (value == null) {
-            return DEFAULT_MAX_REQUEST_BYTES;
+            return defaultValue;
         }
         try {
             int parsed = Integer.parseInt(value);
-            return parsed > 0 ? parsed : DEFAULT_MAX_REQUEST_BYTES;
+            return parsed > 0 ? parsed : defaultValue;
         } catch (NumberFormatException e) {
-            return DEFAULT_MAX_REQUEST_BYTES;
+            return defaultValue;
         }
     }
 

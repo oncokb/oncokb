@@ -80,12 +80,21 @@ final class McpToolResult {
                     facts.add(field[1] + " " + value);
                 }
             }
-            String knownEffect = textOf(payload.path("mutationEffect"), "knownEffect");
+            JsonNode mutationEffect = payload.path("mutationEffect");
+            String knownEffect = mutationEffect.isTextual() ? mutationEffect.asText().trim() : textOf(mutationEffect, "knownEffect");
             if (!knownEffect.isEmpty()) {
                 facts.add("mutation effect " + knownEffect);
             }
             JsonNode treatments = payload.path("treatments");
-            if (treatments.isArray()) {
+            JsonNode treatmentsTotal = payload.path("treatmentsTotal");
+            if (treatmentsTotal.isInt()) {
+                int total = treatmentsTotal.asInt();
+                String fact = total + " treatment" + (total == 1 ? "" : "s");
+                if (payload.path("treatmentsTruncated").asBoolean(false)) {
+                    fact += " (top " + payload.path("treatmentsReturned").asInt() + " by level returned; raise treatmentLimit or use detail=full for more)";
+                }
+                facts.add(fact);
+            } else if (treatments.isArray()) {
                 facts.add(treatments.size() + " treatment" + (treatments.size() == 1 ? "" : "s"));
             }
             text.append(facts.isEmpty() ? "annotation returned" : String.join("; ", facts)).append(". ");
@@ -93,6 +102,16 @@ final class McpToolResult {
             if (!summary.isEmpty()) {
                 text.append(summary).append(' ');
             }
+        } else if (payload.path("genes").isArray() && payload.path("total").isInt()) {
+            int offset = payload.path("offset").asInt();
+            int returned = payload.path("returned").asInt();
+            text.append("Returned ").append(returned).append(" of ").append(payload.path("total").asInt()).append(" matching genes");
+            if (returned > 0) {
+                text.append(" (").append(offset + 1).append('-').append(offset + returned).append(')');
+            }
+            text.append(payload.path("hasMore").asBoolean(false)
+                ? "; more pages exist, call again with offset " + payload.path("nextOffset").asInt() + ". "
+                : "; no more pages. ");
         } else {
             List<String> names = new ArrayList<>();
             Iterator<String> fields = payload.fieldNames();
@@ -108,7 +127,10 @@ final class McpToolResult {
             }
             text.append(". ");
         }
-        text.append("The complete result is in structuredContent.");
+        if (payload.path(McpResultCap.FIELD).path("truncated").asBoolean(false)) {
+            text.append("The result was cut to fit the size limit; see the truncation object. ");
+        }
+        text.append("The complete result is in structuredContent. ").append(McpProvenance.DISCLAIMER);
         return text.toString();
     }
 

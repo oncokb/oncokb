@@ -38,6 +38,17 @@ final class McpSchema {
         return this;
     }
 
+    McpSchema stringEnumWithDefault(String name, String description, String defaultValue, String... values) {
+        stringEnum(name, description, values);
+        ((ObjectNode) properties.get(name)).put("default", defaultValue);
+        return this;
+    }
+
+    McpSchema stringArray(String name, String description) {
+        property(name, "array", description).putObject("items").put("type", "string");
+        return this;
+    }
+
     McpSchema stringEnum(String name, String description, Class<? extends Enum<?>> type) {
         return stringEnum(name, description, names(type));
     }
@@ -54,6 +65,11 @@ final class McpSchema {
 
     McpSchema integer(String name, String description) {
         property(name, "integer", description);
+        return this;
+    }
+
+    McpSchema integer(String name, String description, int defaultValue, int minimum, int maximum) {
+        property(name, "integer", description).put("default", defaultValue).put("minimum", minimum).put("maximum", maximum);
         return this;
     }
 
