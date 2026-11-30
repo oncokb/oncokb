@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -84,10 +85,15 @@ public class McpController {
         this.maxRequestBytes = maxRequestBytes;
     }
 
+    /** Direct calls (tests) without a servlet response: an alias then gets a plain 404 entity. */
+    ResponseEntity<byte[]> handle(HttpServletRequest httpRequest) throws IOException {
+        return handle(httpRequest, null);
+    }
+
     @RequestMapping(value = "/mcp", method = RequestMethod.POST)
-    public ResponseEntity<byte[]> handle(HttpServletRequest httpRequest) throws IOException {
+    public ResponseEntity<byte[]> handle(HttpServletRequest httpRequest, HttpServletResponse httpResponse) throws IOException {
         if (!McpOriginFilter.isMcpPath(httpRequest)) {
-            return notFound();
+            return notFound(httpResponse);
         }
 
         int contentLength = httpRequest.getContentLength();
@@ -186,9 +192,9 @@ public class McpController {
     }
 
     @RequestMapping(value = "/mcp", method = {RequestMethod.GET, RequestMethod.DELETE, RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.OPTIONS, RequestMethod.HEAD, RequestMethod.TRACE})
-    public ResponseEntity<Void> unsupported(HttpServletRequest httpRequest) {
+    public ResponseEntity<Void> unsupported(HttpServletRequest httpRequest, HttpServletResponse httpResponse) throws IOException {
         if (!McpOriginFilter.isMcpPath(httpRequest)) {
-            return notFound();
+            return notFound(httpResponse);
         }
         // GET would open a server-to-client SSE stream and DELETE would end a session; this server
         // offers neither, so the transport requires 405.
@@ -208,20 +214,27 @@ public class McpController {
      * mapping.
      */
     @RequestMapping(value = "/mcp")
-    public ResponseEntity<Void> unsupportedOtherMethod(HttpServletRequest httpRequest) {
-        return unsupported(httpRequest);
+    public ResponseEntity<Void> unsupportedOtherMethod(HttpServletRequest httpRequest, HttpServletResponse httpResponse) throws IOException {
+        return unsupported(httpRequest, httpResponse);
     }
 
     /**
      * Every MCP handler answers only the exact path McpOriginFilter guards. Spring also routes aliases
      * here (trailing slash {@code /mcp/}, suffix {@code /mcp.json}, path parameters
-     * {@code /mcp;jsessionid=x}, percent-encoded {@code /%6Dcp}); those get an empty 404, like an
-     * unknown path, before anything MCP-specific is produced, so the Origin check and MCP CORS
-     * handling cannot be side-stepped through them. Spring's suffix and trailing-slash matching stay
-     * on because they are global MVC settings that the REST API relies on.
+     * {@code /mcp;jsessionid=x}, percent-encoded {@code /%6Dcp}); those get a 404 before anything
+     * MCP-specific is produced, so the Origin check and MCP CORS handling cannot be side-stepped
+     * through them. It is sent with {@code sendError}, as DispatcherServlet does when no handler
+     * matches, so the container renders the same error page as for any unknown path. Spring's suffix
+     * and trailing-slash matching stay on because they are global MVC settings that the REST API
+     * relies on.
      */
-    private static <T> ResponseEntity<T> notFound() {
-        return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+    private static <T> ResponseEntity<T> notFound(HttpServletResponse httpResponse) throws IOException {
+        if (httpResponse == null) {
+            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+        }
+        httpResponse.sendError(HttpServletResponse.SC_NOT_FOUND);
+        // Response already handled; Spring writes nothing for a null ResponseEntity.
+        return null;
     }
 
     private ObjectNode dispatch(JsonNode id, String method, JsonNode params) {

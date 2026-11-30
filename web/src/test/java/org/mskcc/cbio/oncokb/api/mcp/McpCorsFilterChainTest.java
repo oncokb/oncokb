@@ -33,6 +33,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -226,6 +227,31 @@ public class McpCorsFilterChainTest {
                 assertEquals(method, "POST", canonical.getHeader("Allow"));
                 assertEquals(method, "", canonical.getContentAsString());
             }
+        }
+    }
+
+    /**
+     * The alias 404 must be the container's own (sendError, as DispatcherServlet does for an unknown
+     * path), so in deployment it carries the same error page as any unknown path. MockMvc cannot tell
+     * sendError from a bodiless 404 entity, so this records the call directly.
+     */
+    @Test
+    public void aliasGuardUsesTheContainersNotFound() throws Exception {
+        McpController controller = new McpController();
+        for (String method : Arrays.asList("POST", "GET", "PROPFIND")) {
+            final int[] sentError = {0};
+            MockHttpServletResponse response = new MockHttpServletResponse() {
+                @Override
+                public void sendError(int status) throws java.io.IOException {
+                    sentError[0] = status;
+                    super.sendError(status);
+                }
+            };
+            org.springframework.mock.web.MockHttpServletRequest alias =
+                new org.springframework.mock.web.MockHttpServletRequest(method, "/api/v1/mcp/");
+            Object entity = "POST".equals(method) ? controller.handle(alias, response) : controller.unsupportedOtherMethod(alias, response);
+            assertEquals(method, 404, sentError[0]);
+            assertNull(method, entity);
         }
     }
 
