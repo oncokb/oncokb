@@ -160,6 +160,29 @@
 
 
         <!-- Servlet Spec -->
+        <!-- Tests only: spring-test's MockMvc needs the Servlet 3 API. Declared before servlet-api 2.4 so
+             it comes first on the test classpath; the deployed runtime (webapp-runner/Tomcat 8.5) is Servlet 3.1. -->
+        <dependency>
+            <groupId>javax.servlet</groupId>
+            <artifactId>javax.servlet-api</artifactId>
+            <version>3.1.0</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- Tests only: the real org.apache.catalina.filters.CorsFilter that web-enterprise.xml and
+             web-public-api.xml map, so filter-chain tests exercise it. Keep in step with the Tomcat
+             release inside webapp-runner (8.5.68.1 below). -->
+        <dependency>
+            <groupId>org.apache.tomcat.embed</groupId>
+            <artifactId>tomcat-embed-core</artifactId>
+            <version>8.5.68</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>junit</groupId>
+            <artifactId>junit</artifactId>
+            <version>4.13.1</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>javax.servlet</groupId>
             <artifactId>servlet-api</artifactId>
