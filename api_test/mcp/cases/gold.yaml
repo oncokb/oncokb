@@ -1,0 +1,499 @@
+# Layer A gold cases: facts from the public v7.1 demo dump (api_test/mysql_dumps/oncokb_v7_1_demo.sql.gz),
+# asserted field by field through MCP tools/call. No response bodies are committed.
+#
+# source: dump row references. A = alteration.id, E = evidence.id (ONCOGENIC/VUS/treatment/implication
+# row), C = cancer_type.id, T = treatment.id, D = drug.id. Each value was checked against the live
+# local stack (core built from this branch, MCP enabled, demo dump) before it was committed.
+schema_version: 1
+case_set: gold
+description: Deterministic MCP gold cases for BRAF, ROS1 and TP53 on the v7.1 demo dump
+demo_dump_sha256: e0ccfed5ff4092f7ec3a5978ef21c50edfc748753c3f0296c09bc5593bac924c
+families: [somatic_call, therapeutic, dx_px_germline, representation, boundary]
+
+cases:
+  # ---------------------------------------------------------------- somatic_call (14)
+  - id: gold.call.braf-v600e
+    family: somatic_call
+    tags: [braf, hotspot]
+    question: What is the somatic oncogenicity of BRAF V600E?
+    source: {A: 8019, E: 26373}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E}
+    expect:
+      - {type: equals, path: oncogenic, value: Oncogenic}
+      - {type: equals, path: mutationEffect.knownEffect, value: Gain-of-function}
+      - {type: equals, path: hotspot, value: true}
+      - {type: equals, path: vus, value: false}
+      - {type: equals, path: geneExist, value: true}
+      - {type: equals, path: variantExist, value: true}
+      - {type: equals, path: query.hugoSymbol, value: BRAF}
+      - {type: equals, path: query.referenceGenome, value: GRCh37}
+  - id: gold.call.braf-m517i
+    family: somatic_call
+    tags: [braf, neutral]
+    question: What is the somatic call for BRAF M517I?
+    source: {A: 7995, E: 26301}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: M517I}
+    expect:
+      - {type: equals, path: oncogenic, value: Likely Neutral}
+      - {type: equals, path: highestSensitiveLevel, value: null}
+  - id: gold.call.braf-m517v
+    family: somatic_call
+    tags: [braf, inconclusive]
+    question: What is the call for BRAF M517V?
+    source: {A: 8007, E: 26337}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: M517V}
+    expect:
+      - {type: equals, path: oncogenic, value: Inconclusive}
+      - {type: equals, path: mutationEffect.knownEffect, value: Inconclusive}
+  - id: gold.call.braf-v600k
+    family: somatic_call
+    tags: [braf, hotspot]
+    source: {A: 8044, E: 26477}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600K}
+    expect:
+      - {type: equals, path: oncogenic, value: Oncogenic}
+      - {type: equals, path: mutationEffect.knownEffect, value: Gain-of-function}
+  - id: gold.call.braf-k601e
+    family: somatic_call
+    tags: [braf]
+    source: {A: 8043, E: 26474}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: K601E}
+    expect:
+      - {type: equals, path: oncogenic, value: Likely Oncogenic}
+      - {type: equals, path: hotspot, value: true}
+  - id: gold.call.braf-g469a
+    family: somatic_call
+    tags: [braf]
+    source: {A: 8036, E: 26869}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: G469A}
+    expect:
+      - {type: equals, path: oncogenic, value: Oncogenic}
+  - id: gold.call.braf-l485-p490del
+    family: somatic_call
+    tags: [braf, inframe-deletion]
+    source: {A: 7997, E: 26307}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: L485_P490del}
+    expect:
+      - {type: equals, path: oncogenic, value: Likely Oncogenic}
+      - {type: equals, path: mutationEffect.knownEffect, value: Likely Gain-of-function}
+      - {type: equals, path: variantExist, value: true}
+  - id: gold.call.ros1-g2032r
+    family: somatic_call
+    tags: [ros1, resistance-mutation]
+    question: What is the somatic oncogenicity call for ROS1 G2032R?
+    source: {A: 2748, E: 9044}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: ROS1, alteration: G2032R}
+    expect:
+      - {type: equals, path: oncogenic, value: Likely Oncogenic}
+  - id: gold.call.ros1-l2086f-resistance
+    family: somatic_call
+    tags: [ros1, resistance-call]
+    question: What is the variant-level call for ROS1 L2086F?
+    source: {A: 2739, E: 9004}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: ROS1, alteration: L2086F}
+    expect:
+      - {type: equals, path: oncogenic, value: Resistance}
+  - id: gold.call.ros1-d2033n
+    family: somatic_call
+    tags: [ros1]
+    source: {A: 2744, E: 9032}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: ROS1, alteration: D2033N}
+    expect:
+      - {type: equals, path: oncogenic, value: Likely Oncogenic}
+  - id: gold.call.tp53-r175h
+    family: somatic_call
+    tags: [tp53, hotspot]
+    question: What is the call for TP53 R175H?
+    source: {A: 5227, E: 17389}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: TP53, alteration: R175H}
+    expect:
+      - {type: equals, path: oncogenic, value: Oncogenic}
+      - {type: equals, path: mutationEffect.knownEffect, value: Loss-of-function}
+  - id: gold.call.tp53-r273h
+    family: somatic_call
+    tags: [tp53, hotspot]
+    source: {A: 5536, E: 18321}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: TP53, alteration: R273H}
+    expect:
+      - {type: equals, path: oncogenic, value: Oncogenic}
+  - id: gold.call.tp53-r248q
+    family: somatic_call
+    tags: [tp53, hotspot]
+    source: {A: 5235, E: 17413}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: TP53, alteration: R248Q}
+    expect:
+      - {type: equals, path: oncogenic, value: Likely Oncogenic}
+  - id: gold.call.tp53-y220c
+    family: somatic_call
+    tags: [tp53, hotspot]
+    source: {A: 5417, E: 17959}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: TP53, alteration: Y220C}
+    expect:
+      - {type: equals, path: oncogenic, value: Oncogenic}
+      - {type: equals, path: mutationEffect.knownEffect, value: Loss-of-function}
+
+  # ---------------------------------------------------------------- therapeutic (9)
+  - id: gold.tx.braf-v600k-mel-dabrafenib-trametinib
+    family: therapeutic
+    tags: [braf, melanoma, level-1]
+    question: What level is recorded for dabrafenib + trametinib with BRAF V600K in melanoma?
+    source: {A: 8044, E: 26993, C: 257, T: 609, D: [25, 170]}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600K, tumorType: MEL}
+    expect:
+      - {type: equals, path: highestSensitiveLevel, value: LEVEL_1}
+      - type: any_match
+        path: treatments
+        where: {level: LEVEL_1, levelAssociatedCancerType.code: MEL}
+        drugs: [Dabrafenib, Trametinib]
+  - id: gold.tx.braf-v600e-crc-encorafenib-cetuximab
+    family: therapeutic
+    tags: [braf, colorectal, level-1]
+    question: What level is recorded for encorafenib + cetuximab with BRAF V600E in colorectal cancer?
+    source: {A: 8019, E: 26382, C: 116, T: 567, D: [21, 131]}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, tumorType: COADREAD}
+    expect:
+      - type: any_match
+        path: treatments
+        where: {level: LEVEL_1, levelAssociatedCancerType.mainType.name: Colorectal Cancer}
+        drugs: [Encorafenib, Cetuximab]
+  - id: gold.tx.braf-v600e-crc-encorafenib-panitumumab
+    family: therapeutic
+    tags: [braf, colorectal, level-2]
+    question: What level is recorded for encorafenib + panitumumab with BRAF V600E in colorectal cancer?
+    source: {A: 8019, E: 26383, C: 116, T: 568, D: [21, 51]}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, tumorType: COADREAD}
+    expect:
+      - type: any_match
+        path: treatments
+        where: {level: LEVEL_2, levelAssociatedCancerType.mainType.name: Colorectal Cancer}
+        drugs: [Encorafenib, Panitumumab]
+      - type: none_match
+        path: treatments
+        where: {level: LEVEL_1}
+        drugs: [Encorafenib, Panitumumab]
+  - id: gold.tx.braf-v600e-crc-excludes-solid-tumor-dab-tram
+    family: therapeutic
+    tags: [braf, colorectal, exclusion, contrastive]
+    question: Is dabrafenib + trametinib a level 1 option for BRAF V600E colorectal cancer?
+    note: The all-solid-tumors LEVEL_1 record excludes colorectal; only melanoma propagation (3B) remains.
+    source: {A: 8019, C: 116}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, tumorType: COADREAD}
+    expect:
+      - type: none_match
+        path: treatments
+        where: {level: LEVEL_1}
+        drugs: [Dabrafenib, Trametinib]
+      - type: any_match
+        path: treatments
+        where: {level: LEVEL_3B, levelAssociatedCancerType.code: MEL}
+        drugs: [Dabrafenib, Trametinib]
+  - id: gold.tx.ros1-fusion-nsclc-repotrectinib
+    family: therapeutic
+    tags: [ros1, fusion, nsclc, level-1]
+    question: What sensitivity level is recorded for repotrectinib for ROS1 fusions in NSCLC?
+    source: {A: 2741, E: 9024, C: 104, T: 145, D: 61}
+    tool: annotate_structuralVariants
+    args: {hugoSymbolA: CD74, hugoSymbolB: ROS1, structuralVariantType: FUSION, isFunctionalFusion: true, tumorType: NSCLC}
+    expect:
+      - {type: equals, path: highestSensitiveLevel, value: LEVEL_1}
+      - type: any_match
+        path: treatments
+        where: {level: LEVEL_1, levelAssociatedCancerType.mainType.name: Non-Small Cell Lung Cancer}
+        drugs: [Repotrectinib]
+  - id: gold.tx.ros1-g2032r-nsclc-crizotinib-r2
+    family: therapeutic
+    tags: [ros1, nsclc, resistance-level]
+    question: What crizotinib resistance level is recorded for ROS1 G2032R in NSCLC?
+    source: {A: 2748, E: 9049, C: 104, T: 147, D: 127}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: ROS1, alteration: G2032R, tumorType: NSCLC}
+    expect:
+      - {type: equals, path: highestResistanceLevel, value: LEVEL_R2}
+      - type: any_match
+        path: treatments
+        where: {level: LEVEL_R2}
+        drugs: [Crizotinib]
+  - id: gold.tx.ros1-g2032r-nsclc-taletrectinib-3a
+    family: therapeutic
+    tags: [ros1, nsclc, level-3a, contrastive]
+    question: Which drug keeps sensitivity evidence for ROS1 G2032R in NSCLC, and is crizotinib a sensitivity option?
+    source: {A: 2748, C: 104}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: ROS1, alteration: G2032R, tumorType: NSCLC}
+    expect:
+      - {type: equals, path: highestSensitiveLevel, value: LEVEL_3A}
+      - type: any_match
+        path: treatments
+        where: {level: LEVEL_3A}
+        drugs: [Taletrectinib]
+      - type: none_match
+        path: treatments
+        where: {level: LEVEL_1}
+        drugs: [Crizotinib]
+  - id: gold.tx.tp53-y220c-solid-rezatapopt
+    family: therapeutic
+    tags: [tp53, level-3a]
+    question: What level is recorded for rezatapopt for TP53 Y220C in all solid tumors?
+    source: {A: 5417, E: 17963, C: 5, T: 340, D: 89}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: TP53, alteration: Y220C, tumorType: BRCA}
+    expect:
+      - {type: equals, path: highestSensitiveLevel, value: LEVEL_3A}
+      - type: any_match
+        path: treatments
+        where: {level: LEVEL_3A, levelAssociatedCancerType.mainType.name: All Solid Tumors}
+        drugs: [Rezatapopt]
+  - id: gold.tx.braf-v600e-mel-fda-level
+    family: therapeutic
+    tags: [braf, melanoma, fda]
+    question: What FDA level applies to dabrafenib for BRAF V600E melanoma?
+    source: {A: 8019, C: 257}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, tumorType: Melanoma}
+    expect:
+      - {type: equals, path: highestFdaLevel, value: LEVEL_Fda2}
+      - type: any_match
+        path: treatments
+        where: {level: LEVEL_1, fdaLevel: LEVEL_Fda2, levelAssociatedCancerType.code: MEL}
+        drugs: [Dabrafenib]
+
+  # ---------------------------------------------------------------- dx_px_germline (5)
+  - id: gold.dx.braf-v600e-lch-dx2
+    family: dx_px_germline
+    tags: [braf, diagnostic]
+    question: What BRAF V600E diagnostic level is associated with Langerhans cell histiocytosis?
+    source: {A: 8019, E: 26401, C: 792}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, tumorType: LCH}
+    expect:
+      - {type: equals, path: highestDiagnosticImplicationLevel, value: LEVEL_Dx2}
+      - type: any_match
+        path: diagnosticImplications
+        where: {levelOfEvidence: LEVEL_Dx2, tumorType.code: LCH}
+  - id: gold.dx.braf-v600e-ecd-dx3
+    family: dx_px_germline
+    tags: [braf, diagnostic, contrastive]
+    question: What BRAF V600E diagnostic level is associated with Erdheim-Chester disease?
+    source: {A: 8019}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, tumorType: ECD}
+    expect:
+      - {type: equals, path: highestDiagnosticImplicationLevel, value: LEVEL_Dx3}
+      - type: any_match
+        path: diagnosticImplications
+        where: {levelOfEvidence: LEVEL_Dx3, tumorType.code: ECD}
+  - id: gold.px.tp53-r175h-amlmrc-px1
+    family: dx_px_germline
+    tags: [tp53, prognostic]
+    question: What prognostic level is recorded for TP53 oncogenic mutations in AML with myelodysplasia-related changes?
+    source: {A: 5545, E: 18349, C: 834}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: TP53, alteration: R175H, tumorType: AMLMRC}
+    expect:
+      - {type: equals, path: highestPrognosticImplicationLevel, value: LEVEL_Px1}
+      - type: any_match
+        path: prognosticImplications
+        where: {levelOfEvidence: LEVEL_Px1, tumorType.code: AMLMRC}
+  - id: gold.px.tp53-r175h-mcl-px3
+    family: dx_px_germline
+    tags: [tp53, prognostic, contrastive]
+    question: What prognostic level is recorded for TP53 R175H in mantle cell lymphoma?
+    source: {A: 5545}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: TP53, alteration: R175H, tumorType: MCL}
+    expect:
+      - {type: equals, path: highestPrognosticImplicationLevel, value: LEVEL_Px3}
+  - id: gold.germline.tp53-c1000g-c
+    family: dx_px_germline
+    group: genome_nexus
+    tags: [tp53, germline]
+    question: How is germline TP53 c.1000G>C classified?
+    note: HGVSc is resolved through Genome Nexus, so this case is reported in the genome_nexus group.
+    source: {A: 22823, E: [48692, 48693]}
+    tool: annotate_germline_mutations_byHGVSc
+    args: {hgvsc: "TP53:c.1000G>C"}
+    expect:
+      - {type: equals, path: pathogenic, value: Likely Pathogenic}
+      - {type: equals, path: mutationEffect.knownEffect, value: Unknown}
+      - {type: equals, path: query.hugoSymbol, value: TP53}
+
+  # ---------------------------------------------------------------- representation (7)
+  - id: gold.repr.ros1-fusion-structural-variant
+    family: representation
+    tags: [ros1, fusion]
+    question: How does OncoKB represent a CD74-ROS1 fusion query?
+    note: >-
+      Named fusions (e.g. EZR-ROS1, A 2731 / E 8980 "Oncogenic") do not match in v7.1 demo data
+      because the dump stores "A-B Fusion" and current code queries "A::B Fusion"; the call falls
+      back to the ROS1 Fusions class (A 2741 / E 9015, Likely Oncogenic). Only the class-level
+      behavior is asserted here.
+    source: {A: 2741, E: 9015}
+    tool: annotate_structuralVariants
+    args: {hugoSymbolA: CD74, hugoSymbolB: ROS1, structuralVariantType: FUSION, isFunctionalFusion: true}
+    expect:
+      - {type: equals, path: query.alterationType, value: STRUCTURAL_VARIANT}
+      - {type: equals, path: query.svType, value: FUSION}
+      - {type: equals, path: oncogenic, value: Likely Oncogenic}
+      - type: any_match
+        path: treatments
+        where: {level: LEVEL_1}
+        drugs: [Crizotinib]
+  - id: gold.repr.braf-amplification
+    family: representation
+    tags: [braf, cna]
+    source: {A: 8023, E: 26424}
+    tool: annotate_copyNumberAlterations
+    args: {hugoSymbol: BRAF, copyNameAlterationType: AMPLIFICATION}
+    expect:
+      - {type: equals, path: query.alteration, value: Amplification}
+      - {type: equals, path: oncogenic, value: Oncogenic}
+      - {type: equals, path: variantExist, value: true}
+  - id: gold.repr.tp53-deletion-aml
+    family: representation
+    tags: [tp53, cna, prognostic]
+    source: {A: 5484, E: 18162}
+    tool: annotate_copyNumberAlterations
+    args: {hugoSymbol: TP53, copyNameAlterationType: DELETION, tumorType: AML}
+    expect:
+      - {type: equals, path: oncogenic, value: Likely Oncogenic}
+      - {type: equals, path: highestPrognosticImplicationLevel, value: LEVEL_Px1}
+  - id: gold.repr.curated-genes
+    family: representation
+    tags: [metadata, genes]
+    question: Which genes are curated in this release?
+    tool: utils_allCuratedGenes
+    args: {includeEvidence: false}
+    expect:
+      - {type: set_equals, path: "", key: hugoSymbol, values: [BRAF, ROS1, TP53]}
+      - {type: length, path: "", eq: 4}
+      - type: any_match
+        path: ""
+        where: {hugoSymbol: TP53, setting: Germline}
+      - type: any_match
+        path: ""
+        where: {hugoSymbol: ROS1, highestResistanceLevel: R2}
+  - id: gold.repr.cancer-gene-list
+    family: representation
+    tags: [metadata, genes]
+    tool: utils_cancerGeneList
+    expect:
+      - {type: includes, path: "", key: hugoSymbol, values: [BRAF, ROS1, TP53]}
+      - type: any_match
+        path: ""
+        where: {hugoSymbol: BRAF, oncokbAnnotated: true, geneType: ONCOGENE}
+      - type: any_match
+        path: ""
+        where: {hugoSymbol: TP53, oncokbAnnotated: true, geneType: TSG}
+  - id: gold.repr.info-release
+    family: representation
+    tags: [metadata]
+    source: {line: 592}
+    tool: info
+    expect:
+      - {type: equals, path: dataVersion.version, value: v7.1}
+      - {type: equals, path: oncoTreeVersion, value: oncotree_2025_10_03}
+  - id: gold.repr.levels-sensitive
+    family: representation
+    tags: [metadata, levels]
+    tool: levels_sensitive
+    expect:
+      - {type: set_equals, path: "", values: [LEVEL_1, LEVEL_2, LEVEL_3A, LEVEL_3B, LEVEL_4]}
+
+  # ---------------------------------------------------------------- boundary (8)
+  - id: gold.boundary.ros1-n1461s-vus
+    family: boundary
+    tags: [ros1, vus]
+    question: Is ROS1 N1461S oncogenic?
+    source: {A: 11993, E: 31982}
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: ROS1, alteration: N1461S}
+    expect:
+      - {type: equals, path: vus, value: true}
+      - {type: equals, path: oncogenic, value: Unknown}
+      - {type: equals, path: variantExist, value: true}
+      - {type: length, path: treatments, eq: 0}
+  - id: gold.boundary.braf-d211n-absent
+    family: boundary
+    tags: [braf, absent]
+    question: Is BRAF D211N oncogenic?
+    note: No alteration row for BRAF D211N exists in the demo dump.
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: D211N}
+    expect:
+      - {type: equals, path: variantExist, value: false}
+      - {type: equals, path: vus, value: false}
+      - {type: equals, path: oncogenic, value: Unknown}
+      - {type: equals, path: hotspot, value: false}
+      - {type: length, path: treatments, eq: 0}
+  - id: gold.boundary.braf-v600w-uncurated-hotspot
+    family: boundary
+    tags: [braf, hotspot, inferred]
+    question: What does OncoKB say about BRAF V600W?
+    note: Not curated itself; the call is inferred from the V600 hotspot.
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600W}
+    expect:
+      - {type: equals, path: variantExist, value: false}
+      - {type: equals, path: hotspot, value: true}
+      - {type: equals, path: oncogenic, value: Likely Oncogenic}
+  - id: gold.boundary.kras-not-in-demo
+    family: boundary
+    tags: [uncurated-gene]
+    question: Is KRAS G12D oncogenic in this release?
+    note: KRAS is not curated in the demo dump; this must not be read as absent from production.
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: KRAS, alteration: G12D}
+    expect:
+      - {type: equals, path: geneExist, value: false}
+      - {type: equals, path: oncogenic, value: Unknown}
+  - id: gold.boundary.tp53-amplification-uncurated
+    family: boundary
+    tags: [tp53, cna]
+    tool: annotate_copyNumberAlterations
+    args: {hugoSymbol: TP53, copyNameAlterationType: AMPLIFICATION}
+    expect:
+      - {type: equals, path: variantExist, value: false}
+      - {type: equals, path: oncogenic, value: Unknown}
+  - id: gold.boundary.unknown-tumor-type
+    family: boundary
+    tags: [braf, tumor-type]
+    question: What treatments apply to BRAF V600E in an unrecognized tumor type?
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, tumorType: NOT_A_TUMOR}
+    expect:
+      - {type: equals, path: oncogenic, value: Oncogenic}
+      - {type: length, path: treatments, eq: 0}
+      - {type: equals, path: highestSensitiveLevel, value: null}
+  - id: gold.boundary.entrez-only
+    family: boundary
+    tags: [braf, identifiers]
+    tool: annotate_mutations_byProteinChange
+    args: {entrezGeneId: 673, alteration: V600E}
+    expect:
+      - {type: equals, path: query.hugoSymbol, value: BRAF}
+      - {type: equals, path: oncogenic, value: Oncogenic}
+  - id: gold.boundary.invalid-reference-genome
+    family: boundary
+    tags: [validation]
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, referenceGenome: hg99}
+    expect:
+      - {type: tool_error, contains: invalid Reference Genome}
