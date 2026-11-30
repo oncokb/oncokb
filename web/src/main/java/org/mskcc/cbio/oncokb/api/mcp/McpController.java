@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -92,12 +93,15 @@ public class McpController {
         this.maxResultBytes = McpSettings.checkMaxResultBytes(maxResultBytes);
     }
 
+    /** Direct calls (tests) without a servlet response: an alias then gets a plain 404 entity. */
+    ResponseEntity<byte[]> handle(HttpServletRequest httpRequest) throws IOException {
+        return handle(httpRequest, null);
+    }
+
     @RequestMapping(value = "/mcp", method = RequestMethod.POST)
-    public ResponseEntity<byte[]> handle(HttpServletRequest httpRequest) throws IOException {
+    public ResponseEntity<byte[]> handle(HttpServletRequest httpRequest, HttpServletResponse httpResponse) throws IOException {
         if (!McpOriginFilter.isMcpPath(httpRequest)) {
-            // Only the canonical path is served, so Origin/CORS handling in McpOriginFilter cannot be
-            // side-stepped through suffix (/mcp.json), trailing-slash or other servlet-mapping aliases.
-            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+            return notFound(httpResponse);
         }
 
         int contentLength = httpRequest.getContentLength();
@@ -196,12 +200,49 @@ public class McpController {
     }
 
     @RequestMapping(value = "/mcp", method = {RequestMethod.GET, RequestMethod.DELETE, RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.OPTIONS, RequestMethod.HEAD, RequestMethod.TRACE})
-    public ResponseEntity<Void> unsupported() {
+    public ResponseEntity<Void> unsupported(HttpServletRequest httpRequest, HttpServletResponse httpResponse) throws IOException {
+        if (!McpOriginFilter.isMcpPath(httpRequest)) {
+            return notFound(httpResponse);
+        }
         // GET would open a server-to-client SSE stream and DELETE would end a session; this server
         // offers neither, so the transport requires 405.
         HttpHeaders headers = new HttpHeaders();
         headers.setAllow(Collections.singleton(HttpMethod.POST));
         return new ResponseEntity<>(headers, HttpStatus.METHOD_NOT_ALLOWED);
+    }
+
+    /**
+     * Every other method (PROPFIND, MKCOL, made-up extension methods), which FrameworkServlet
+     * dispatches straight to handler matching. Without a mapping that has no method restriction,
+     * Spring would answer them itself with a 405 whose {@code Allow} lists the methods above, before
+     * the path guard runs, including on aliases that bypass McpOriginFilter. This sends them through
+     * the same guarded handler: 404 on an alias, 405 {@code Allow: POST} on the canonical path.
+     * The explicit mappings above still win for their methods (Spring ranks any explicit method set
+     * above none), and stay explicit because Spring 4.3 never matches OPTIONS to an unrestricted
+     * mapping.
+     */
+    @RequestMapping(value = "/mcp")
+    public ResponseEntity<Void> unsupportedOtherMethod(HttpServletRequest httpRequest, HttpServletResponse httpResponse) throws IOException {
+        return unsupported(httpRequest, httpResponse);
+    }
+
+    /**
+     * Every MCP handler answers only the exact path McpOriginFilter guards. Spring also routes aliases
+     * here (trailing slash {@code /mcp/}, suffix {@code /mcp.json}, path parameters
+     * {@code /mcp;jsessionid=x}, percent-encoded {@code /%6Dcp}); those get a 404 before anything
+     * MCP-specific is produced, so the Origin check and MCP CORS handling cannot be side-stepped
+     * through them. It is sent with {@code sendError}, as DispatcherServlet does when no handler
+     * matches, so the container renders the same error page as for any unknown path. Spring's suffix
+     * and trailing-slash matching stay on because they are global MVC settings that the REST API
+     * relies on.
+     */
+    private static <T> ResponseEntity<T> notFound(HttpServletResponse httpResponse) throws IOException {
+        if (httpResponse == null) {
+            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+        }
+        httpResponse.sendError(HttpServletResponse.SC_NOT_FOUND);
+        // Response already handled; Spring writes nothing for a null ResponseEntity.
+        return null;
     }
 
     private ObjectNode dispatch(JsonNode id, String method, JsonNode params) {

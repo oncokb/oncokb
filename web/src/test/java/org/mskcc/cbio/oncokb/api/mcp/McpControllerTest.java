@@ -864,7 +864,7 @@ public class McpControllerTest {
         return new String(chars);
     }
 
-    private static class StubToolRegistry extends McpToolRegistry {
+    static class StubToolRegistry extends McpToolRegistry {
         private final Map<String, McpTool> tools = new LinkedHashMap<>();
 
         StubToolRegistry() {
@@ -922,7 +922,7 @@ public class McpControllerTest {
         }
     }
 
-    private static class StubResourceRegistry extends McpResourceRegistry {
+    static class StubResourceRegistry extends McpResourceRegistry {
         private final McpResourceRegistry.Resource resource =
             new McpResourceRegistry.Resource("oncokb://stub", "Stub", "Stub resource", () -> Collections.singletonMap("x", 1));
 
