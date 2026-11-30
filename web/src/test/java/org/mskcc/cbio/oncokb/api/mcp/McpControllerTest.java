@@ -370,7 +370,7 @@ public class McpControllerTest {
     @Test
     public void toolsListAdvertisesToolsAsReadOnly() throws Exception {
         JsonNode tools = rpcOk(request(1, "tools/list", null)).at("/result/tools");
-        assertEquals(5, tools.size());
+        assertEquals(6, tools.size());
         JsonNode first = tools.get(0);
         assertEquals("annotate_stub", first.get("name").asText());
         assertEquals("object", first.at("/inputSchema/type").asText());
@@ -397,15 +397,47 @@ public class McpControllerTest {
         assertFalse(text, text.contains("{"));
         assertFalse(text, text.contains("dabrafenib"));
         assertTrue(text.length() < mapper.writeValueAsString(structured).length());
+        assertTrue(text, text.endsWith("For research use only, not for clinical decision-making."));
     }
 
     @Test
-    public void toolsCallSendsNonObjectPayloadOnceAsText() throws Exception {
+    public void everyToolResultCarriesProvenance() throws Exception {
+        for (String params : Arrays.asList("{\"name\":\"annotate_stub\",\"arguments\":{\"hugoSymbol\":\"BRAF\"}}", "{\"name\":\"list_stub\"}", "{\"name\":\"empty_stub\"}")) {
+            JsonNode result = rpcOk(request(1, "tools/call", params)).get("result");
+            JsonNode provenance = result.at("/structuredContent/provenance");
+            assertEquals(params, "v-stub", provenance.get("dataVersion").asText());
+            assertEquals(params, McpProvenance.CITATION, provenance.get("citation").asText());
+            assertEquals(params, "For research use only, not for clinical decision-making.", provenance.get("disclaimer").asText());
+        }
+    }
+
+    @Test
+    public void toolsCallWrapsNonObjectPayloadOnceAsStructuredContent() throws Exception {
         JsonNode result = rpcOk(request(1, "tools/call", "{\"name\":\"list_stub\"}")).get("result");
         assertFalse(result.get("isError").asBoolean());
-        assertNull(result.get("structuredContent"));
+        assertEquals("[\"a\",\"b\"]", result.at("/structuredContent/result").toString());
         assertEquals(1, result.get("content").size());
-        assertEquals("[\"a\",\"b\"]", result.at("/content/0/text").asText());
+        assertFalse(result.at("/content/0/text").asText().contains("[\"a\""));
+    }
+
+    @Test
+    public void oversizedToolResultIsCutAndSaysSo() throws Exception {
+        controller.setMaxResultBytes(4096);
+        MockHttpServletResponse response = perform(mcpPost(request(1, "tools/call", "{\"name\":\"big_stub\"}")));
+        JsonNode result = json(response).get("result");
+        assertFalse(result.get("isError").asBoolean());
+        JsonNode structured = result.get("structuredContent");
+        assertTrue(mapper.writeValueAsBytes(structured).length <= 4096);
+        assertTrue(structured.at("/truncation/truncated").asBoolean());
+        assertEquals(1000, structured.at("/truncation/cuts/~1items/originalCount").asInt());
+        assertEquals(structured.get("items").size(), structured.at("/truncation/cuts/~1items/returnedCount").asInt());
+        assertEquals("v-stub", structured.at("/provenance/dataVersion").asText());
+        assertTrue(result.at("/content/0/text").asText().contains("cut to fit the size limit"));
+
+        controller.setMaxResultBytes(1024 * 1024);
+        structured = rpcOk(request(1, "tools/call", "{\"name\":\"big_stub\"}")).at("/result/structuredContent");
+        assertTrue(structured.get("truncation") == null);
+        assertEquals(1000, structured.get("items").size());
     }
 
     @Test
@@ -794,6 +826,18 @@ public class McpControllerTest {
                 throw new IllegalStateException("secret internal detail");
             });
             add("empty_stub", McpSchema.object(), args -> Collections.emptyMap());
+            add("big_stub", McpSchema.object(), args -> {
+                java.util.List<String> items = new java.util.ArrayList<>();
+                for (int i = 0; i < 1000; i++) {
+                    items.add("item " + i);
+                }
+                return Collections.singletonMap("items", items);
+            });
+        }
+
+        @Override
+        String currentDataVersion() {
+            return "v-stub";
         }
 
         private void add(String name, McpSchema schema, McpTool.Handler handler) {

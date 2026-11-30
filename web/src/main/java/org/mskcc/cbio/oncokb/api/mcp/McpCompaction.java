@@ -180,11 +180,7 @@ final class McpCompaction {
         out.put("drugs", String.join(" + ", drugs));
         copyIfPresent(treatment, out, "level");
         copyIfPresent(treatment, out, "fdaLevel");
-        JsonNode cancerType = treatment.path("levelAssociatedCancerType");
-        String cancerTypeName = text(cancerType.get("subtype"));
-        if (cancerTypeName == null) {
-            cancerTypeName = text(cancerType.get("mainType"));
-        }
+        String cancerTypeName = cancerTypeName(treatment.path("levelAssociatedCancerType"));
         if (cancerTypeName != null) {
             out.put("cancerType", cancerTypeName);
         }
@@ -193,6 +189,24 @@ final class McpCompaction {
             out.set("alterations", alterations.deepCopy());
         }
         return out;
+    }
+
+    /**
+     * The cancer type name the website shows: the OncoTree subtype name when there is one, else the
+     * main type name. Reads the REST shape (apiModels.TumorType: {@code name} and
+     * {@code mainType.name}) and also the model shape ({@code subtype} and a {@code mainType}
+     * string).
+     */
+    static String cancerTypeName(JsonNode cancerType) {
+        String name = text(cancerType.get("name"));
+        if (name == null) {
+            name = text(cancerType.get("subtype"));
+        }
+        if (name == null) {
+            JsonNode mainType = cancerType.path("mainType");
+            name = mainType.isObject() ? text(mainType.get("name")) : text(mainType);
+        }
+        return name;
     }
 
     /**
