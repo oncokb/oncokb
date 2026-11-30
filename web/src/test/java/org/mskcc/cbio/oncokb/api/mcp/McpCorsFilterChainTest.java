@@ -3,6 +3,7 @@ package org.mskcc.cbio.oncokb.api.mcp;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockFilterConfig;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -21,6 +22,7 @@ import org.w3c.dom.NodeList;
 import javax.servlet.Filter;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.File;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -35,6 +37,7 @@ import static org.junit.Assert.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 
 /**
  * CORS through the real servlet filter chain: every filter declared in {@code web-enterprise.xml} /
@@ -149,6 +152,54 @@ public class McpCorsFilterChainTest {
             }
             assertEquals(String.valueOf(origin), Collections.<String>emptyList(), corsHeaderNames(perform(mvc, request)));
         }
+    }
+
+    // ---- non-canonical aliases ----
+
+    /**
+     * Spring routes these to the MCP controller's {@code /mcp} mappings (trailing-slash, suffix,
+     * path-parameter and percent-encoding matching), but {@link McpOriginFilter} only guards the exact
+     * path. Neither MCP handler may answer them: every alias response (status, every header, body)
+     * must be identical to the response for an unknown path with the same method and Origin, so it is
+     * an ordinary non-MCP response, never the MCP 405's {@code Allow: POST} and no JSON-RPC body. Without an Origin
+     * that is an empty 404 from the controller's path guard. Because the path is not MCP, the global
+     * {@code CorsFilter} handles it as it does any unknown path: it adds its usual
+     * {@code Access-Control-Allow-Origin: *}, and refuses cross-origin methods outside its defaults
+     * (DELETE, PUT) with its own 403 before Spring runs. That exposes nothing MCP-specific.
+     */
+    @Test
+    public void nonCanonicalAliasesNeverReachAnMcpHandler() throws Exception {
+        MockMvc mvc = chain(ENTERPRISE_XML);
+        for (String alias : Arrays.asList("/api/v1/mcp/", "/api/v1/mcp;jsessionid=x", "/api/v1/mcp.json", "/api/v1/%6Dcp", "/api/v1/mcp/;jsessionid=x")) {
+            for (HttpMethod method : Arrays.asList(HttpMethod.POST, HttpMethod.GET, HttpMethod.DELETE, HttpMethod.PUT, HttpMethod.HEAD, HttpMethod.OPTIONS)) {
+                for (String origin : Arrays.asList(null, OTHER_ORIGIN, ALLOWED_ORIGIN)) {
+                    String label = method + " " + alias + " Origin=" + origin;
+                    MockHttpServletResponse response = perform(mvc, aliasRequest(method, alias, origin));
+                    Snapshot unknownPath = snapshot(perform(mvc, aliasRequest(method, "/api/v1/no-such-endpoint", origin)));
+                    assertEquals(label, unknownPath, snapshot(response));
+                    assertEquals(label, "", response.getContentAsString());
+                    // Spring answers OPTIONS on any path with its generic Allow list; never the MCP 405's "POST".
+                    assertFalse(label, "POST".equals(response.getHeader("Allow")));
+                    if (origin == null) {
+                        assertEquals(label, 404, response.getStatus());
+                    }
+                    if (method == HttpMethod.GET || method == HttpMethod.POST) {
+                        assertEquals(label, Collections.singletonList("*"), response.getHeaders(ACAO));
+                    }
+                }
+            }
+        }
+    }
+
+    private static MockHttpServletRequestBuilder aliasRequest(HttpMethod method, String path, String origin) {
+        MockHttpServletRequestBuilder builder = request(method, URI.create(path)).servletPath("/api/v1")
+            .contentType(MediaType.APPLICATION_JSON)
+            .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
+            .content(INIT);
+        if (origin != null) {
+            builder.header("Origin", origin);
+        }
+        return builder;
     }
 
     // ---- REST paths are unchanged ----

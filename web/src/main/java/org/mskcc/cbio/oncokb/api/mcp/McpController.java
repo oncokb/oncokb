@@ -87,9 +87,7 @@ public class McpController {
     @RequestMapping(value = "/mcp", method = RequestMethod.POST)
     public ResponseEntity<byte[]> handle(HttpServletRequest httpRequest) throws IOException {
         if (!McpOriginFilter.isMcpPath(httpRequest)) {
-            // Only the canonical path is served, so Origin/CORS handling in McpOriginFilter cannot be
-            // side-stepped through suffix (/mcp.json), trailing-slash or other servlet-mapping aliases.
-            return new ResponseEntity<>(HttpStatus.NOT_FOUND);
+            return notFound();
         }
 
         int contentLength = httpRequest.getContentLength();
@@ -188,12 +186,27 @@ public class McpController {
     }
 
     @RequestMapping(value = "/mcp", method = {RequestMethod.GET, RequestMethod.DELETE, RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.OPTIONS, RequestMethod.HEAD, RequestMethod.TRACE})
-    public ResponseEntity<Void> unsupported() {
+    public ResponseEntity<Void> unsupported(HttpServletRequest httpRequest) {
+        if (!McpOriginFilter.isMcpPath(httpRequest)) {
+            return notFound();
+        }
         // GET would open a server-to-client SSE stream and DELETE would end a session; this server
         // offers neither, so the transport requires 405.
         HttpHeaders headers = new HttpHeaders();
         headers.setAllow(Collections.singleton(HttpMethod.POST));
         return new ResponseEntity<>(headers, HttpStatus.METHOD_NOT_ALLOWED);
+    }
+
+    /**
+     * Every MCP handler answers only the exact path McpOriginFilter guards. Spring also routes aliases
+     * here (trailing slash {@code /mcp/}, suffix {@code /mcp.json}, path parameters
+     * {@code /mcp;jsessionid=x}, percent-encoded {@code /%6Dcp}); those get an empty 404, like an
+     * unknown path, before anything MCP-specific is produced, so the Origin check and MCP CORS
+     * handling cannot be side-stepped through them. Spring's suffix and trailing-slash matching stay
+     * on because they are global MVC settings that the REST API relies on.
+     */
+    private static <T> ResponseEntity<T> notFound() {
+        return new ResponseEntity<>(HttpStatus.NOT_FOUND);
     }
 
     private ObjectNode dispatch(JsonNode id, String method, JsonNode params) {
