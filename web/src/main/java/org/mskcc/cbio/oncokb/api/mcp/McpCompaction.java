@@ -120,16 +120,20 @@ final class McpCompaction {
         for (int i = 0; i < returned; i++) {
             compactTreatments.add(compactTreatment(treatments.get(i)));
         }
+        int sensitivity = 0;
         int resistance = 0;
         for (JsonNode treatment : treatments) {
-            if (EVIDENCE_RESISTANCE.equals(evidenceDirection(text(treatment.get("level"))))) {
+            String direction = evidenceDirection(text(treatment.get("level")));
+            if (EVIDENCE_SENSITIVITY.equals(direction)) {
+                sensitivity++;
+            } else if (EVIDENCE_RESISTANCE.equals(direction)) {
                 resistance++;
             }
         }
         out.put("treatmentsTotal", treatments.size());
         out.put("treatmentsReturned", returned);
         out.put("treatmentsTruncated", returned < treatments.size());
-        out.put("sensitiveTreatmentsTotal", treatments.size() - resistance);
+        out.put("sensitiveTreatmentsTotal", sensitivity);
         out.put("resistanceTreatmentsTotal", resistance);
 
         out.put("diagnosticImplicationsTotal", arraySize(full.get("diagnosticImplications")));

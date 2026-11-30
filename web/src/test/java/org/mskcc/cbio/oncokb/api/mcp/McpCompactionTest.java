@@ -40,6 +40,7 @@ public class McpCompactionTest {
         assertEquals("Melanoma", compact.at("/query/tumorType").asText());
         assertEquals("GRCh37", compact.at("/query/referenceGenome").asText());
         assertTrue("blank query fields are dropped", compact.at("/query/consequence").isMissingNode());
+        assertEquals("7:g.140453136A>T", compact.at("/query/hgvs").asText());
         assertEquals("Oncogenic", compact.get("oncogenic").asText());
         assertEquals("Gain-of-function", compact.get("mutationEffect").asText());
         assertTrue(compact.get("hotspot").asBoolean());
@@ -117,6 +118,166 @@ public class McpCompactionTest {
         assertEquals("All Solid Tumors", McpCompaction.cancerTypeName(mapper.readTree("{\"name\":null,\"mainType\":{\"name\":\"All Solid Tumors\"}}")));
         assertEquals("Lung", McpCompaction.cancerTypeName(mapper.readTree("{\"subtype\":\"\",\"mainType\":\"Lung\"}")));
         assertNull(McpCompaction.cancerTypeName(mapper.readTree("{}")));
+    }
+
+
+    @Test
+    public void compactRowsAreLabelledSensitivityOrResistance() {
+        ObjectNode compact = McpCompaction.compactAnnotation(somaticBody(), 50);
+        List<String> labels = new ArrayList<>();
+        for (JsonNode treatment : compact.get("treatments")) {
+            labels.add(treatment.get("level").asText() + "=" + treatment.path("evidence").asText("none"));
+        }
+        assertEquals(Arrays.asList("LEVEL_R1=resistance", "LEVEL_1=sensitivity", "LEVEL_1=sensitivity", "LEVEL_2=sensitivity",
+            "LEVEL_3A=sensitivity", "LEVEL_3B=sensitivity", "LEVEL_4=sensitivity", "LEVEL_R2=resistance", "UNKNOWN_LEVEL=none"), labels);
+        assertEquals(6, compact.get("sensitiveTreatmentsTotal").asInt());
+        assertEquals(2, compact.get("resistanceTreatmentsTotal").asInt());
+        assertEquals("resistance", McpCompaction.evidenceDirection("LEVEL_R1"));
+        assertEquals("sensitivity", McpCompaction.evidenceDirection("LEVEL_3B"));
+        assertNull(McpCompaction.evidenceDirection("LEVEL_Dx1"));
+        assertNull(McpCompaction.evidenceDirection("nope"));
+        assertNull(McpCompaction.evidenceDirection(null));
+    }
+
+    @Test
+    public void treatmentCountsAreReconciledAfterTheCap() throws Exception {
+        ObjectNode body = somaticBody();
+        ArrayNode treatments = body.putArray("treatments");
+        for (int i = 0; i < 50; i++) {
+            ObjectNode treatment = treatment("LEVEL_1", null, "Melanoma", "Drug " + i);
+            ArrayNode alterations = treatment.putArray("alterations");
+            for (int j = 0; j < 10; j++) {
+                alterations.add("ALTERATION_" + i + "_" + j);
+            }
+            treatments.add(treatment);
+        }
+        ObjectNode compact = McpProvenance.apply(McpCompaction.compactAnnotation(body, 50), null);
+        assertEquals(50, compact.get("treatmentsReturned").asInt());
+        assertFalse(compact.get("treatmentsTruncated").asBoolean());
+
+        ObjectNode cut = McpResultCap.apply(mapper, compact, McpResultCap.MIN_PAYLOAD_BYTES, McpCompaction::reconcile);
+        assertTrue(McpResultCap.size(mapper, cut) <= McpResultCap.MIN_PAYLOAD_BYTES);
+        int kept = cut.get("treatments").size();
+        assertTrue(kept > 0 && kept < 50);
+        assertEquals(kept, cut.get("treatmentsReturned").asInt());
+        assertTrue(cut.get("treatmentsTruncated").asBoolean());
+        assertEquals(50, cut.get("treatmentsTotal").asInt());
+        assertEquals(kept, cut.at("/truncation/cuts/~1treatments/returnedCount").asInt());
+        String text = McpToolResult.summarize(cut);
+        assertTrue(text, text.contains(kept + " returned"));
+    }
+
+    @Test
+    public void cappedPagesContinueWithoutSkippingOrLooping() throws Exception {
+        ArrayNode genes = mapper.createArrayNode();
+        for (int i = 0; i < 40; i++) {
+            genes.add(gene("G" + i, "ONCOGENE").put("summary", repeat('s', 300 + 10 * i)));
+        }
+        int cap = 6 * 1024;
+        List<String> seen = new ArrayList<>();
+        Integer offset = 0;
+        int calls = 0;
+        while (offset != null) {
+            assertTrue("paging must terminate", ++calls <= 40);
+            ObjectNode page = McpProvenance.apply(McpCompaction.pageGenes(genes,
+                new McpCompaction.GenePage(null, null, 20, offset, true), gene -> true), "v1");
+            page = McpResultCap.apply(mapper, page, cap, McpCompaction::reconcile);
+            assertTrue(McpResultCap.size(mapper, page) <= cap);
+            int returned = page.get("genes").size();
+            assertEquals(returned, page.get("returned").asInt());
+            assertTrue("a capped page still makes progress", returned > 0);
+            for (JsonNode gene : page.get("genes")) {
+                seen.add(gene.get("hugoSymbol").asText());
+            }
+            assertEquals(offset + returned < 40, page.get("hasMore").asBoolean());
+            if (page.has("truncation")) {
+                assertEquals(returned, page.get("suggestedLimit").asInt());
+            }
+            offset = page.has("nextOffset") ? page.get("nextOffset").asInt() : null;
+            if (offset != null) {
+                assertEquals(page.get("offset").asInt() + returned, offset.intValue());
+            }
+        }
+        assertTrue("the cap cut at least one page", calls > 2);
+        List<String> expected = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            expected.add("G" + i);
+        }
+        assertEquals("every gene exactly once, in order", expected, seen);
+    }
+
+    @Test
+    public void pageWhereNoGeneFitsGivesRecoveryAndNoNextOffset() throws Exception {
+        ArrayNode genes = mapper.createArrayNode();
+        genes.add(gene("HUGE1", "ONCOGENE").put("summary", repeat('s', 20000)));
+        genes.add(gene("SMALL", "ONCOGENE"));
+        ObjectNode page = McpProvenance.apply(McpCompaction.pageGenes(genes,
+            new McpCompaction.GenePage(null, null, 10, 0, true), gene -> true), "v1");
+        page = McpResultCap.apply(mapper, page, McpResultCap.MIN_PAYLOAD_BYTES, McpCompaction::reconcile);
+        assertTrue(McpResultCap.size(mapper, page) <= McpResultCap.MIN_PAYLOAD_BYTES);
+        assertEquals(0, page.get("returned").asInt());
+        assertTrue(page.get("hasMore").asBoolean());
+        assertNull("no nextOffset, so a client cannot loop on offset 0", page.get("nextOffset"));
+        assertNull(page.get("suggestedLimit"));
+        assertTrue(page.get("recovery").asText().contains("includeEvidence=false"));
+        String text = McpToolResult.summarize(page);
+        assertTrue(text, text.contains("see recovery"));
+    }
+
+    @Test
+    public void capBelowTheMinimumIsRejectedAndTheMinimumIsAlwaysHonoured() throws Exception {
+        try {
+            McpResultCap.apply(mapper, mapper.createObjectNode(), McpResultCap.MIN_PAYLOAD_BYTES - 1);
+            fail("expected the cap to be rejected");
+        } catch (IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains(String.valueOf(McpResultCap.MIN_PAYLOAD_BYTES)));
+        }
+        // Worst case for the fallback: nothing cuttable, and long oncokb.org links in provenance.
+        Map<String, String> links = new LinkedHashMap<>();
+        links.put("gene", "https://www.oncokb.org/gene/" + repeat('G', 150) + "/somatic");
+        links.put("alteration", "https://www.oncokb.org/gene/" + repeat('G', 150) + "/somatic/" + repeat('A', 150));
+        links.put("cancerType", "https://www.oncokb.org/gene/" + repeat('G', 150) + "/somatic/" + repeat('A', 150) + "/" + repeat('C', 150));
+        ObjectNode payload = McpProvenance.withLinks(mapper.createObjectNode(), links);
+        for (int i = 0; i < 1000; i++) {
+            payload.put("f" + i, i);
+        }
+        McpProvenance.apply(payload, "v1");
+        ObjectNode cut = McpResultCap.apply(mapper, payload, McpResultCap.MIN_PAYLOAD_BYTES);
+        assertTrue(McpResultCap.size(mapper, cut) <= McpResultCap.MIN_PAYLOAD_BYTES);
+        assertEquals("provenance and its links survive", 3, cut.at("/provenance/oncokbLinks").size());
+        assertEquals(McpProvenance.DISCLAIMER, cut.at("/provenance/disclaimer").asText());
+    }
+
+    @Test
+    public void stringCutsKeepCodePointsWhole() throws Exception {
+        StringBuilder emoji = new StringBuilder();
+        for (int i = 0; i < 3000; i++) {
+            emoji.appendCodePoint(0x1F9EC);
+        }
+        ObjectNode payload = mapper.createObjectNode().put("text", emoji.toString());
+        McpProvenance.apply(payload, "v1");
+        ObjectNode cut = McpResultCap.apply(mapper, payload, 6000);
+        assertTrue(McpResultCap.size(mapper, cut) <= 6000);
+        String text = cut.get("text").asText();
+        assertTrue(text.endsWith(McpResultCap.STRING_MARKER));
+        String kept = text.substring(0, text.length() - McpResultCap.STRING_MARKER.length());
+        assertEquals("no split surrogate pair", 0, kept.length() % 2);
+        assertEquals(kept.length() / 2, kept.codePointCount(0, kept.length()));
+        assertEquals(kept.length(), cut.at("/truncation/cuts/~1text/returnedChars").asInt());
+    }
+
+    @Test
+    public void textHelpersBoundEscapeAndKeepCodePoints() {
+        assertEquals("BRAF", McpText.echo("BRAF"));
+        assertEquals("a?b?c", McpText.echo("a\nb\u202Ec"));
+        String echoed = McpText.echo(repeat('x', 500));
+        assertEquals(McpText.MAX_ECHO_CODE_POINTS + McpText.ELLIPSIS.length(), echoed.length());
+        String pair = new String(Character.toChars(0x1F9EC));
+        assertEquals("a", McpText.prefix("a" + pair, 2));
+        assertEquals("a" + pair, McpText.prefix("a" + pair, 3));
+        String truncated = McpText.truncateUtf8(pair + pair + pair, 9, "~");
+        assertEquals(pair + pair + "~", truncated);
+        assertEquals("short", McpText.truncateUtf8("short", 100, "~"));
     }
 
     @Test
@@ -270,7 +431,15 @@ public class McpCompactionTest {
         assertNull(args.stringList("c"));
         assertNull(args.stringList("d"));
         McpArguments nested = new McpArguments(mapper.readTree("{\"a\":[[\"BRAF\"]]}"), Collections.singleton("a"));
-        expectToolError(() -> nested.stringList("a"), "must be an array of strings");
+        expectToolError(() -> nested.stringList("a"), "must be an array of strings; element 0 is an array");
+        McpArguments mixed = new McpArguments(mapper.readTree("{\"a\":[\"BRAF\",true,123,null]}"), Collections.singleton("a"));
+        expectToolError(() -> mixed.stringList("a"), "element 1 is a boolean");
+        McpArguments numbers = new McpArguments(mapper.readTree("{\"a\":[123]}"), Collections.singleton("a"));
+        expectToolError(() -> numbers.stringList("a"), "element 0 is a number");
+        McpArguments nulls = new McpArguments(mapper.readTree("{\"a\":[null]}"), Collections.singleton("a"));
+        expectToolError(() -> nulls.stringList("a"), "element 0 is null");
+        McpArguments scalar = new McpArguments(mapper.readTree("{\"a\":123}"), Collections.singleton("a"));
+        expectToolError(() -> scalar.stringList("a"), "not a number");
     }
 
     // ---- provenance ----
@@ -309,7 +478,10 @@ public class McpCompactionTest {
 
     @Test
     public void payloadUnderTheCapIsUntouched() throws Exception {
-        ObjectNode payload = McpProvenance.apply(McpCompaction.compactAnnotation(somaticBody(), 5), null);
+        ObjectNode payload = McpCompaction.compactAnnotation(somaticBody(), 5);
+        // Pad past the minimum cap so the cap can be exactly the payload size.
+        payload.put("geneSummary", repeat('p', McpResultCap.MIN_PAYLOAD_BYTES));
+        McpProvenance.apply(payload, null);
         ObjectNode copy = payload.deepCopy();
         int size = McpResultCap.size(mapper, payload);
         assertEquals(copy, McpResultCap.apply(mapper, payload, size));
@@ -352,15 +524,15 @@ public class McpCompactionTest {
     @Test
     public void longStringsAreCutWhenNoArrayIsLeft() throws Exception {
         ObjectNode payload = mapper.createObjectNode();
-        payload.put("geneSummary", repeat('a', 5000));
+        payload.put("geneSummary", repeat('a', 8000));
         payload.put("short", "kept");
         McpProvenance.apply(payload, "v1");
-        ObjectNode cut = McpResultCap.apply(mapper, payload, 2500);
-        assertTrue(McpResultCap.size(mapper, cut) <= 2500);
+        ObjectNode cut = McpResultCap.apply(mapper, payload, 4000);
+        assertTrue(McpResultCap.size(mapper, cut) <= 4000);
         String summary = cut.get("geneSummary").asText();
         assertTrue(summary.endsWith(McpResultCap.STRING_MARKER));
         JsonNode record = cut.at("/truncation/cuts/~1geneSummary");
-        assertEquals(5000, record.get("originalChars").asInt());
+        assertEquals(8000, record.get("originalChars").asInt());
         assertEquals(summary.length() - McpResultCap.STRING_MARKER.length(), record.get("returnedChars").asInt());
         assertEquals("kept", cut.get("short").asText());
     }
@@ -368,12 +540,12 @@ public class McpCompactionTest {
     @Test
     public void payloadThatCannotBeCutIsReplacedByTheNote() throws Exception {
         ObjectNode payload = mapper.createObjectNode();
-        for (int i = 0; i < 200; i++) {
+        for (int i = 0; i < 600; i++) {
             payload.put("field" + i, i);
         }
         McpProvenance.apply(payload, "v1");
-        ObjectNode cut = McpResultCap.apply(mapper, payload, 1500);
-        assertTrue(McpResultCap.size(mapper, cut) <= 1500);
+        ObjectNode cut = McpResultCap.apply(mapper, payload, McpResultCap.MIN_PAYLOAD_BYTES);
+        assertTrue(McpResultCap.size(mapper, cut) <= McpResultCap.MIN_PAYLOAD_BYTES);
         assertTrue(cut.at("/truncation/truncated").asBoolean());
         assertTrue(cut.at("/truncation/message").asText().contains("omitted"));
         assertEquals("v1", cut.at("/provenance/dataVersion").asText());
@@ -386,7 +558,8 @@ public class McpCompactionTest {
         ObjectNode body = mapper.createObjectNode();
         ObjectNode query = body.putObject("query");
         query.put("hugoSymbol", "BRAF").put("entrezGeneId", 673).put("alteration", "V600E").put("alterationType", "MUTATION")
-            .put("tumorType", "Melanoma").put("referenceGenome", "GRCh37").put("consequence", "").putNull("svType");
+            .put("tumorType", "Melanoma").put("referenceGenome", "GRCh37").put("consequence", "").putNull("svType")
+            .put("hgvs", "7:g.140453136A>T");
         body.put("geneExist", true).put("variantExist", true).put("alleleExist", true).put("oncogenic", "Oncogenic");
         body.putObject("mutationEffect").put("knownEffect", "Gain-of-function").put("description", "long text").putObject("citations");
         body.put("highestSensitiveLevel", "LEVEL_1").put("highestResistanceLevel", "LEVEL_R1")

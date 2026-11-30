@@ -104,6 +104,9 @@ public class McpToolRegistryTest {
             assertTrue(name, tool.get("description").asText().contains("paged"));
             if (name.equals("utils_allCuratedGenes")) {
                 assertFalse("evidence is off by default for MCP", properties.at("/includeEvidence/default").asBoolean());
+                assertTrue("curated genes have no aliases", properties.at("/hugoSymbols/description").asText().contains("official HUGO symbol only"));
+            } else {
+                assertTrue(properties.at("/hugoSymbols/description").asText().contains("geneAliases"));
             }
         }
     }
@@ -125,7 +128,8 @@ public class McpToolRegistryTest {
         assertEquals("v9.9", structured.at("/provenance/dataVersion").asText());
         assertTrue(structured.at("/provenance/disclaimer").asText().startsWith("For research use only"));
         String text = result.at("/content/0/text").asText();
-        assertTrue(text, text.contains("3 treatments (top 2 by level returned"));
+        assertTrue(text, text.contains("3 therapeutic evidence rows (3 sensitivity, 0 resistance), 2 returned"));
+        assertEquals("sensitivity", structured.at("/treatments/0/evidence").asText());
     }
 
     @Test
@@ -144,6 +148,10 @@ public class McpToolRegistryTest {
         assertTrue(result.at("/content/0/text").asText().contains("detail"));
         result = call("utils_cancerGeneList", "{\"limit\":1000}");
         assertTrue(result.get("isError").asBoolean());
+        result = call("utils_cancerGeneList", "{\"hugoSymbols\":[true,123,null]}");
+        assertTrue(result.get("isError").asBoolean());
+        assertEquals("Argument 'hugoSymbols' must be an array of strings; element 0 is a boolean.", result.at("/content/0/text").asText());
+        assertEquals("v-loaded", result.at("/structuredContent/provenance/dataVersion").asText());
         assertEquals(0, cancerGenes.calls);
     }
 
