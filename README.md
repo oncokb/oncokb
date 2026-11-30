@@ -77,6 +77,13 @@ The enterprise build contains a [Model Context Protocol](https://modelcontextpro
 Properties can be set in `config.properties` or as JVM system properties (e.g. `-Dmcp.enabled=true`).
 The `public-api` build never includes the MCP endpoint, regardless of these properties.
 
+Clients can discover guide resources through `resources/list` and read them with `resources/read`:
+`oncokb://guides/index`, `oncokb://guides/overview`, `oncokb://guides/evidence-levels`,
+`oncokb://guides/tumor-types` and `oncokb://guides/pitfalls` (all `text/markdown`, loaded from the
+classpath). The `initialize` result's `instructions` point at the overview guide. The endpoint also
+advertises the `prompts` capability: `prompts/list` offers `oncokb_overview` and
+`annotate_alteration`, and `prompts/get` returns their text templates.
+
 ## Run locally on VSCode
 
 1. Download VSCode extension `Community Server Connector`

@@ -29,7 +29,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -215,6 +218,10 @@ public class McpController {
                 return JsonRpc.result(mapper, id, templates);
             case "resources/read":
                 return readResource(id, params);
+            case "prompts/list":
+                return JsonRpc.result(mapper, id, listPrompts());
+            case "prompts/get":
+                return getPrompt(id, params);
             default:
                 return JsonRpc.error(mapper, id, JsonRpc.METHOD_NOT_FOUND, "Method not found: " + method);
         }
@@ -254,6 +261,7 @@ public class McpController {
         ObjectNode resources = serverCapabilities.putObject("resources");
         resources.put("subscribe", false);
         resources.put("listChanged", false);
+        serverCapabilities.putObject("prompts").put("listChanged", false);
 
         ObjectNode serverInfo = result.putObject("serverInfo");
         serverInfo.put("name", "oncokb");
@@ -350,6 +358,74 @@ public class McpController {
             LOG.error("MCP resources/read {} failed", uri, e);
             return JsonRpc.error(mapper, id, JsonRpc.INTERNAL_ERROR, "Failed to read resource " + uri);
         }
+    }
+
+    private ObjectNode listPrompts() {
+        ObjectNode result = mapper.createObjectNode();
+        ArrayNode prompts = result.putArray("prompts");
+        for (McpPromptRegistry.Prompt prompt : McpPromptRegistry.getPrompts()) {
+            ObjectNode node = prompts.addObject();
+            node.put("name", prompt.name);
+            node.put("title", prompt.title);
+            node.put("description", prompt.description);
+            ArrayNode arguments = node.putArray("arguments");
+            for (McpPromptRegistry.Argument argument : prompt.arguments) {
+                ObjectNode argumentNode = arguments.addObject();
+                argumentNode.put("name", argument.name);
+                argumentNode.put("description", argument.description);
+                argumentNode.put("required", argument.required);
+            }
+        }
+        return result;
+    }
+
+    private ObjectNode getPrompt(JsonNode id, JsonNode params) {
+        JsonNode nameNode = params.get("name");
+        if (nameNode == null || !nameNode.isTextual()) {
+            return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Invalid params: name must be a string.");
+        }
+        String name = nameNode.asText();
+        McpPromptRegistry.Prompt prompt = McpPromptRegistry.getPrompt(name);
+        if (prompt == null) {
+            return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Unknown prompt: " + name);
+        }
+
+        JsonNode argumentsNode = params.get("arguments");
+        if (argumentsNode != null && !argumentsNode.isNull() && !argumentsNode.isObject()) {
+            return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Invalid params: arguments must be an object.");
+        }
+        Map<String, String> values = new LinkedHashMap<>();
+        if (argumentsNode != null && argumentsNode.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> fields = argumentsNode.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> field = fields.next();
+                if (!prompt.hasArgument(field.getKey())) {
+                    return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS,
+                        "Unknown argument '" + field.getKey() + "' for prompt '" + name + "'.");
+                }
+                if (!field.getValue().isTextual()) {
+                    return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS,
+                        "Argument '" + field.getKey() + "' must be a string.");
+                }
+                values.put(field.getKey(), field.getValue().asText());
+            }
+        }
+        for (McpPromptRegistry.Argument argument : prompt.arguments) {
+            String value = values.get(argument.name);
+            if (argument.required && (value == null || value.trim().isEmpty())) {
+                return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS,
+                    "Missing required argument '" + argument.name + "'.");
+            }
+        }
+
+        ObjectNode result = mapper.createObjectNode();
+        result.put("description", prompt.description);
+        ObjectNode message = result.putArray("messages").addObject();
+        message.put("role", "user");
+        ObjectNode content = message.putObject("content");
+        content.put("type", "text");
+        content.put("text", prompt.message(values));
+        return JsonRpc.result(mapper, id, result);
     }
 
     /**
