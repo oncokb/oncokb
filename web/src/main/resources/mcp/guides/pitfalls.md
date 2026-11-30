@@ -18,17 +18,21 @@ that look up curated genes, so copy it as OncoKB spells it rather than normalizi
 - HGVS cDNA: `EGFR:c.2369C>T`; use `annotate_mutations_byHGVSc` (somatic) or
   `annotate_germline_mutations_byHGVSc` (germline).
 
-Somatic protein changes are checked against OncoKB's canonical transcript for the chosen
-reference genome; `GRCh37` is the default, so specify `GRCh38` when the coordinates come from a
-GRCh38 assembly. A reference residue that is not on the canonical sequence, a position past the
-end of the protein, or a malformed change means there is no alteration to annotate. OncoKB
-reports the reason instead of annotating a made-up variant; do not silently correct the change.
+Somatic protein changes are checked against OncoKB's cached canonical sequence for the chosen
+reference genome when that sequence is available; `GRCh37` is the default, so specify `GRCh38`
+when the coordinates come from a GRCh38 assembly. This check is skipped for alterations OncoKB
+curates verbatim and when no cached sequence is available, so the absence of a validation message
+does not prove the change was checked. When the check does run and a reference residue is not on
+the canonical sequence, a position is past the end of the protein, or the change is malformed,
+OncoKB reports the reason instead of annotating a made-up variant; do not silently correct the
+change.
 
 Copy number changes are not protein changes: use `annotate_copyNumberAlterations` with an
 amplification/deletion type. Fusions and other structural variants belong in
-`annotate_structuralVariants` with a structural variant type and both gene partners; OncoKB
-curates fusions with the HGVS `::` separator (`BCR::ABL1 Fusion`). A fusion name written with a
-single hyphen is normalized; an ambiguous multi-hyphen name must be sent with `::`.
+`annotate_structuralVariants`, where the two gene partners and the structural variant type are
+separate inputs; `BCR::ABL1 Fusion` is an example of a curated alteration name, not a replacement
+for those inputs. OncoKB curates fusions with the HGVS `::` separator. A fusion name written with
+a single hyphen is normalized; an ambiguous multi-hyphen name must be sent with `::`.
 
 ## VUS is not "unknown", and neither is a negative finding
 
@@ -48,8 +52,8 @@ base the answer on what the tool actually returned.
 
 ## Scope and licensing
 
-OncoKB data is made available for **research use only** under OncoKB's terms. Do not
-redistribute the data or bulk copies derived from these tools. Do not use it for clinical
-decisions, diagnosis or treatment without a license from OncoKB; when in doubt, point the user
-to the primary literature and to the terms governing their use of OncoKB rather than making a
-clinical recommendation.
+OncoKB content available through this MCP endpoint is for research use. Clinical use of the data
+requires an applicable OncoKB license. Do not redistribute OncoKB content. Governing terms:
+https://www.oncokb.org/terms; licensing FAQ: https://faq.oncokb.org/licensing. When in doubt,
+point the user to those terms and to the primary literature rather than making a clinical
+recommendation.

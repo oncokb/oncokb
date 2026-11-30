@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Before;
 import org.junit.Test;
+import org.mskcc.cbio.oncokb.model.LevelOfEvidence;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
@@ -24,6 +25,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * Tests for the guide resources and prompt templates. Uses the real guide registry and no DB.
  */
 public class McpGuidesTest {
+    private static final String ALLOWED_ORIGIN = "https://www.oncokb.org";
     private static final String INIT = "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},"
         + "\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}";
     private static final List<String> GUIDES = Arrays.asList(
@@ -39,7 +41,9 @@ public class McpGuidesTest {
         registry.registerResources();
         controller.resourceRegistry = registry;
         controller.setMaxRequestBytes(16384);
-        mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mvc = MockMvcBuilders.standaloneSetup(controller)
+            .addFilters(new McpOriginFilter(true, McpSettings.parseOrigins(ALLOWED_ORIGIN)))
+            .build();
     }
 
     @Test
@@ -73,43 +77,36 @@ public class McpGuidesTest {
         assertTrue(overview.contains("annotate_structuralVariants"));
         assertTrue(overview.contains("annotate_germline_mutations_byHGVSc"));
         assertTrue(overview.contains("tumor type"));
+        assertTrue(overview.contains("https://www.oncokb.org/terms"));
 
         String levels = readGuide("evidence-levels");
-        String[] definitions = {
-            "FDA-recognized biomarker predictive of response to an FDA-approved drug in this indication",
-            "Standard care biomarker recommended by the NCCN or other expert panels predictive of response to an FDA-approved drug in this indication",
-            "Compelling clinical evidence supports the biomarker as being predictive of response to a drug in this indication",
-            "Standard care or investigational biomarker predictive of response to an FDA-approved or investigational drug in another indication",
-            "Compelling biological evidence supports the biomarker as being predictive of response to a drug",
-            "Standard care biomarker predictive of resistance to an FDA-approved drug in this indication",
-            "Compelling clinical evidence supports the biomarker as being predictive of resistance to a drug",
-            "FDA and/or professional guideline-recognized biomarker required for diagnosis in this indication",
-            "FDA and/or professional guideline-recognized biomarker that supports diagnosis in this indication",
-            "Biomarker that may assist disease diagnosis in this indication based on clinical evidence",
-            "FDA and/or professional guideline-recognized biomarker prognostic in this indication based on well-powered studie(s)",
-            "FDA and/or professional guideline-recognized biomarker prognostic in this indication based on a single or multiple small studies",
-            "Biomarker is prognostic in this indication based on clinical evidence in well-powered studies",
-            "Companion Diagnostics",
-            "Cancer Mutations with Evidence of Clinical Significance",
-            "Cancer Mutations with Potential of Clinical Significance"
-        };
-        for (String definition : definitions) {
-            assertTrue(definition, levels.contains(definition));
+        int checked = 0;
+        for (LevelOfEvidence level : LevelOfEvidence.values()) {
+            if (level == LevelOfEvidence.NO) {
+                continue;
+            }
+            assertTrue(level.name(), levels.contains("| " + level.getLevel() + " | " + level.getDescription() + " |"));
+            checked++;
         }
-        for (String level : new String[]{"1", "2", "3A", "3B", "4", "R1", "R2", "Dx1", "Dx2", "Dx3", "Px1", "Px2", "Px3", "Fda1", "Fda2", "Fda3"}) {
-            assertTrue(level, levels.contains("| " + level + " |"));
-        }
+        assertEquals(16, checked);
 
         String tumorTypes = readGuide("tumor-types");
         assertTrue(tumorTypes.contains("OncoTree code"));
         assertTrue(tumorTypes.contains("MEL"));
         assertTrue(tumorTypes.contains("Melanoma"));
+        assertTrue(tumorTypes.contains("resolves the supplied text **upward**"));
+        assertTrue(tumorTypes.contains("does **not** automatically expand to its"));
+        assertTrue(tumorTypes.contains("diagnostic-evidence"));
         assertTrue(tumorTypes.contains("No tumor type supplied"));
 
         String pitfalls = readGuide("pitfalls");
         assertTrue(pitfalls.contains("VUS"));
         assertTrue(pitfalls.contains("GRCh37"));
-        assertTrue(pitfalls.contains("research use only"));
+        assertTrue(pitfalls.contains("cached canonical sequence"));
+        assertTrue(pitfalls.contains("BCR::ABL1 Fusion"));
+        assertTrue(pitfalls.contains("for research use"));
+        assertTrue(pitfalls.contains("https://www.oncokb.org/terms"));
+        assertTrue(pitfalls.contains("https://faq.oncokb.org/licensing"));
         assertTrue(pitfalls.contains("redistribute"));
         assertTrue(pitfalls.contains("license"));
     }
@@ -128,6 +125,8 @@ public class McpGuidesTest {
     public void initializePointsAtOverviewAndAdvertisesPrompts() throws Exception {
         JsonNode result = rpcOk(request(1, "initialize", INIT)).get("result");
         assertTrue(result.get("instructions").asText().contains("oncokb://guides/overview"));
+        assertTrue(result.get("instructions").asText().contains("https://www.oncokb.org/terms"));
+        assertTrue(result.get("instructions").asText().contains("https://faq.oncokb.org/licensing"));
         assertTrue(result.at("/capabilities/prompts").isObject());
         assertFalse(result.at("/capabilities/prompts/listChanged").asBoolean());
         assertTrue(result.at("/capabilities/resources").isObject());
@@ -148,12 +147,14 @@ public class McpGuidesTest {
         assertEquals("user", overview.at("/messages/0/role").asText());
         assertEquals("text", overview.at("/messages/0/content/type").asText());
         assertTrue(overview.at("/messages/0/content/text").asText().contains("oncokb://guides/overview"));
+        assertTrue(overview.at("/messages/0/content/text").asText().contains("https://www.oncokb.org/terms"));
 
         JsonNode annotated = rpcOk(request(3, "prompts/get",
             "{\"name\":\"annotate_alteration\",\"arguments\":{\"question\":\"BRAF V600E in melanoma?\"}}"))
             .at("/result/messages/0/content/text");
         assertTrue(annotated.asText().contains("BRAF V600E in melanoma?"));
         assertTrue(annotated.asText().contains("tools/list"));
+        assertTrue(annotated.asText().contains("https://faq.oncokb.org/licensing"));
     }
 
     @Test
@@ -166,13 +167,32 @@ public class McpGuidesTest {
             "{\"name\":\"annotate_alteration\",\"arguments\":{\"question\":\"\"}}",
             "{\"name\":\"annotate_alteration\",\"arguments\":{\"question\":5}}",
             "{\"name\":\"annotate_alteration\",\"arguments\":{\"extra\":\"x\"}}",
-            "{\"name\":\"oncokb_overview\",\"arguments\":[]}"
+            "{\"name\":\"oncokb_overview\",\"arguments\":[]}",
+            "{\"name\":\"oncokb_overview\",\"arguments\":null}",
+            "{\"name\":\"annotate_alteration\",\"arguments\":null}"
         };
         for (String params : invalid) {
             JsonNode response = rpcOk(request(1, "prompts/get", params));
             assertEquals(params, -32602, response.at("/error/code").asInt());
             assertTrue(params, response.at("/result").isMissingNode());
         }
+    }
+
+    @Test
+    public void guideAndPromptRequestsHonorOriginAllowlist() throws Exception {
+        JsonNode guide = rpcOk(mcpPost(request(1, "resources/read",
+            "{\"uri\":\"oncokb://guides/overview\"}")).header("Origin", ALLOWED_ORIGIN));
+        assertTrue(guide.at("/result/contents/0/text").asText().startsWith("# Using the OncoKB tools"));
+
+        JsonNode prompt = rpcOk(mcpPost(request(2, "prompts/get", "{\"name\":\"oncokb_overview\"}"))
+            .header("Origin", ALLOWED_ORIGIN));
+        assertTrue(prompt.at("/result/messages/0/content/text").asText().contains("oncokb://guides/overview"));
+
+        MockHttpServletResponse denied = mvc.perform(mcpPost(request(3, "prompts/get",
+            "{\"name\":\"oncokb_overview\"}")).header("Origin", "https://evil.example"))
+            .andReturn().getResponse();
+        assertEquals(403, denied.getStatus());
+        assertEquals(-32600, mapper.readTree(denied.getContentAsByteArray()).at("/error/code").asInt());
     }
 
     private String readGuide(String file) throws Exception {
@@ -196,7 +216,11 @@ public class McpGuidesTest {
     }
 
     private JsonNode rpcOk(String body) throws Exception {
-        MockHttpServletResponse response = mvc.perform(mcpPost(body)).andReturn().getResponse();
+        return rpcOk(mcpPost(body));
+    }
+
+    private JsonNode rpcOk(MockHttpServletRequestBuilder request) throws Exception {
+        MockHttpServletResponse response = mvc.perform(request).andReturn().getResponse();
         assertEquals(response.getContentAsString(), 200, response.getStatus());
         return mapper.readTree(response.getContentAsByteArray());
     }

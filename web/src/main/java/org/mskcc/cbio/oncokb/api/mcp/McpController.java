@@ -71,7 +71,9 @@ public class McpController {
         + "Call tools/list for the current tools; use the levels* tools and oncokb://guides/evidence-levels to interpret levels, "
         + "and pass a tumor type when the question is about a specific indication. "
         + "Answer only from what OncoKB returns and cite the data version. "
-        + "OncoKB data is for research use only: do not redistribute it and do not use it clinically without a license.";
+        + "OncoKB content available through this MCP endpoint is for research use; clinical use of the data requires "
+        + "an applicable OncoKB license. Do not redistribute OncoKB content. Governing terms: https://www.oncokb.org/terms; "
+        + "licensing FAQ: https://faq.oncokb.org/licensing.";
 
     // Built the same way as Spring MVC's Jackson converter, so tool output matches REST responses.
     private final ObjectMapper mapper = Jackson2ObjectMapperBuilder.json().build();
@@ -391,11 +393,11 @@ public class McpController {
         }
 
         JsonNode argumentsNode = params.get("arguments");
-        if (argumentsNode != null && !argumentsNode.isNull() && !argumentsNode.isObject()) {
+        if (argumentsNode != null && !argumentsNode.isObject()) {
             return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Invalid params: arguments must be an object.");
         }
         Map<String, String> values = new LinkedHashMap<>();
-        if (argumentsNode != null && argumentsNode.isObject()) {
+        if (argumentsNode != null) {
             Iterator<Map.Entry<String, JsonNode>> fields = argumentsNode.fields();
             while (fields.hasNext()) {
                 Map.Entry<String, JsonNode> field = fields.next();

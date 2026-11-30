@@ -41,5 +41,7 @@ before annotating without one.
 4. Answer only from what OncoKB returns; say when a concept is not annotated rather than filling
    the gap from background knowledge, and name the data version in the answer.
 
-OncoKB data is provided for research use under OncoKB's terms. Do not redistribute the data,
-and do not use it for clinical decisions without a license. See `oncokb://guides/pitfalls`.
+OncoKB content available through this MCP endpoint is for research use. Clinical use of the data
+requires an applicable OncoKB license. Do not redistribute OncoKB content. Governing terms:
+https://www.oncokb.org/terms; licensing FAQ: https://faq.oncokb.org/licensing. See
+`oncokb://guides/pitfalls`.

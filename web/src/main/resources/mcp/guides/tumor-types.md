@@ -3,8 +3,12 @@
 OncoKB uses OncoTree tumor types. The `tumorType` argument accepted by the annotation tools
 supports an **OncoTree code**, an **OncoTree name**, or an **OncoTree main type**; for example,
 `MEL`, `Melanoma` and a main type can be used where applicable. The REST API documents the same
-rule for these arguments. OncoTree main types are broader than subtypes: a main-type query can
-match evidence curated at that level and at relevant child tumor types.
+rule for these arguments. Resolution is evidence-category dependent: for most evidence OncoKB
+resolves the supplied text **upward** (a code or subtype to itself, its parent main type, and
+relevant broad categories), so a main-type query does **not** automatically expand to its
+children. Downward resolution that adds child tumor types is used for diagnostic-evidence
+lookups and only when the text resolves to a code or subtype; for plain main-type text there is
+no matched subtype, so no children are added.
 
 The exact OncoTree version used by the data is reported by `info` and by the `oncokb://info`
 resource. Codes and names can change between OncoTree versions, so check the version before

@@ -84,6 +84,15 @@ classpath). The `initialize` result's `instructions` point at the overview guide
 advertises the `prompts` capability: `prompts/list` offers `oncokb_overview` and
 `annotate_alteration`, and `prompts/get` returns their text templates.
 
+Run the MCP tests without a database using:
+
+```sh
+mvn -B -pl web -am -Dtest='Mcp*Test' -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+The `-Dsurefire.failIfNoSpecifiedTests=false` flag lets the upstream `core` module skip when the
+test filter matches nothing there; it does not weaken the MCP tests in `web`.
+
 ## Run locally on VSCode
 
 1. Download VSCode extension `Community Server Connector`

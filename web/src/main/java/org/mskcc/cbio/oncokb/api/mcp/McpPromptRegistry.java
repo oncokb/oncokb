@@ -14,6 +14,10 @@ final class McpPromptRegistry {
     private static final String GUIDES = "Read the OncoKB guides with resources/read: "
         + "oncokb://guides/overview (tool selection), oncokb://guides/evidence-levels, "
         + "oncokb://guides/tumor-types and oncokb://guides/pitfalls.";
+    private static final String LICENSE = "OncoKB content available through this MCP endpoint is "
+        + "for research use; clinical use of the data requires an applicable OncoKB license. "
+        + "Do not redistribute OncoKB content. Governing terms: https://www.oncokb.org/terms; "
+        + "licensing FAQ: https://faq.oncokb.org/licensing.";
 
     static final class Argument {
         final String name;
@@ -62,15 +66,14 @@ final class McpPromptRegistry {
             Collections.<Argument>emptyList(),
             GUIDES + "\nCall tools/list for the current tools, then use only tools whose purpose "
                 + "matches the question. Answer only from OncoKB results, name the data version, "
-                + "and follow the research-use and licensing limits in oncokb://guides/pitfalls."),
+                + "and observe these limits: " + LICENSE),
         new Prompt("annotate_alteration", "Annotate an alteration",
             "Ask OncoKB about a somatic or germline alteration in a tumor type.",
             Collections.singletonList(new Argument("question", "The variant question to answer with OncoKB.", true)),
             GUIDES + "\nQuestion: {question}\nCall tools/list and choose the tool whose purpose matches: "
                 + "somatic or germline, protein change, genomic change, HGVS, copy number or structural variant. "
                 + "Pass a tumor type when the question names an indication; therapeutic levels depend on it. "
-                + "Answer only from OncoKB results, name the data version, and do not give clinical advice "
-                + "without a license.")
+                + "Answer only from OncoKB results, name the data version, and observe these limits: " + LICENSE)
     ));
 
     private McpPromptRegistry() {
