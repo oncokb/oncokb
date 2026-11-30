@@ -63,7 +63,7 @@ public final class McpSettings {
      */
     public static int maxResultBytes() {
         // Validated as written: unlike the request limit, a zero, negative or non-numeric value is
-        // rejected rather than replaced by the default. Only an unset property uses the default.
+        // rejected rather than replaced by the default. Only an unset or blank property uses the default.
         String value = StringUtils.trimToNull(PropertiesUtils.getProperties(MAX_RESULT_BYTES));
         if (value == null) {
             return DEFAULT_MAX_RESULT_BYTES;
