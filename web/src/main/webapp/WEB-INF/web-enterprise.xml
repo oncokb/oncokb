@@ -41,7 +41,9 @@
         <session-timeout>1</session-timeout>
     </session-config>
     <!-- MCP endpoint (/api/v1/mcp): Origin allowlist and origin-specific CORS instead of the wildcard
-         CorsFilter below. Must stay mapped before CorsFilter. No-op unless mcp.enabled=true. -->
+         CorsFilter below. Must stay mapped before CorsFilter: on the MCP path it drops every
+         Access-Control-* header CorsFilter adds, so MCP responses never carry `*` or a second
+         Access-Control-Allow-Origin. Other paths pass through untouched. See McpCorsFilterChainTest. -->
     <filter>
         <filter-name>McpOriginFilter</filter-name>
         <filter-class>org.mskcc.cbio.oncokb.api.mcp.McpOriginFilter</filter-class>
