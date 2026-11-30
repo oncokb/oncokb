@@ -30,9 +30,9 @@ change.
 Copy number changes are not protein changes: use `annotate_copyNumberAlterations` with an
 amplification/deletion type. Fusions and other structural variants belong in
 `annotate_structuralVariants`, where the two gene partners and the structural variant type are
-separate inputs; `BCR::ABL1 Fusion` is an example of a curated alteration name, not a replacement
-for those inputs. OncoKB curates fusions with the HGVS `::` separator. A fusion name written with
-a single hyphen is normalized; an ambiguous multi-hyphen name must be sent with `::`.
+separate inputs. Curated fusion names use the HGVS `::` separator (for example,
+`BCR::ABL1 Fusion`), but this tool derives the name from the partners and has no combined
+fusion-name input; do not pass a fused name string as a substitute for the gene partners.
 
 ## VUS is not "unknown", and neither is a negative finding
 

@@ -104,6 +104,9 @@ public class McpGuidesTest {
         assertTrue(pitfalls.contains("GRCh37"));
         assertTrue(pitfalls.contains("cached canonical sequence"));
         assertTrue(pitfalls.contains("BCR::ABL1 Fusion"));
+        assertTrue(pitfalls.contains("has no combined"));
+        assertFalse(pitfalls.contains("single hyphen is normalized"));
+        assertFalse(pitfalls.contains("must be sent with"));
         assertTrue(pitfalls.contains("for research use"));
         assertTrue(pitfalls.contains("https://www.oncokb.org/terms"));
         assertTrue(pitfalls.contains("https://faq.oncokb.org/licensing"));

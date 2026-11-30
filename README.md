@@ -90,8 +90,10 @@ Run the MCP tests without a database using:
 mvn -B -pl web -am -Dtest='Mcp*Test' -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
-The `-Dsurefire.failIfNoSpecifiedTests=false` flag lets the upstream `core` module skip when the
-test filter matches nothing there; it does not weaken the MCP tests in `web`.
+The `-Dsurefire.failIfNoSpecifiedTests=false` flag applies across the reactor: it lets the
+upstream `core` module skip when the filter matches nothing there, but it would also let `web`
+pass if the filter matched zero MCP tests. Check the reported test counts rather than relying on
+exit status alone; the flag does not weaken the MCP tests that do run.
 
 ## Run locally on VSCode
 
