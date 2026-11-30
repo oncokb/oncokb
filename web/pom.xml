@@ -168,6 +168,15 @@
             <version>3.1.0</version>
             <scope>test</scope>
         </dependency>
+        <!-- Tests only: the real org.apache.catalina.filters.CorsFilter that web-enterprise.xml and
+             web-public-api.xml map, so filter-chain tests exercise it. Keep in step with the Tomcat
+             release inside webapp-runner (8.5.68.1 below). -->
+        <dependency>
+            <groupId>org.apache.tomcat.embed</groupId>
+            <artifactId>tomcat-embed-core</artifactId>
+            <version>8.5.68</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>junit</groupId>
             <artifactId>junit</artifactId>
