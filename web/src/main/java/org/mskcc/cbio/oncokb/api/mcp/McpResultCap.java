@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -110,7 +109,7 @@ final class McpResultCap {
     /**
      * The truncation note and provenance alone. Fits any cap of at least
      * {@link #MIN_PAYLOAD_BYTES} with ordinary links. If oversized provenance links keep it from
-     * fitting, links are dropped one at a time (the gene page last) and each dropped name is listed
+     * fitting, links are dropped one at a time (largest first, the gene page last) and each dropped name is listed
      * in the note's {@value #OMITTED_LINKS_FIELD}; then the note's details are shortened, and the
      * size is checked once more.
      */
@@ -127,11 +126,13 @@ final class McpResultCap {
             ObjectNode linkNode = (ObjectNode) links;
             ArrayNode omitted = note.putArray(OMITTED_LINKS_FIELD);
             note.put("message", note.get("message").asText() + " Provenance links listed in " + OMITTED_LINKS_FIELD + " were also left out to fit.");
-            // Drop the other links in reverse order, keeping the gene page as long as possible.
+            // Drop the largest other link first (ties: the first in document order), and the gene
+            // page only as a last resort, so the links that fit are kept.
             List<String> order = new ArrayList<>();
             linkNode.fieldNames().forEachRemaining(order::add);
-            Collections.reverse(order);
-            if (order.remove(GENE_LINK)) {
+            boolean hasGene = order.remove(GENE_LINK);
+            order.sort((a, b) -> Integer.compare(linkNode.get(b).asText().length(), linkNode.get(a).asText().length()));
+            if (hasGene) {
                 order.add(GENE_LINK);
             }
             for (String name : order) {
