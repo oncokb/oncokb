@@ -11,31 +11,60 @@ import java.util.Iterator;
 import java.util.Map;
 
 /**
- * Enforces the tool result size cap. A payload whose UTF-8 serialization is larger than the cap is
- * cut down deterministically, and every cut is recorded in a {@value #FIELD} object on the payload
- * so data is never dropped silently.
+ * Enforces the size cap on a tool result payload. A payload whose UTF-8 serialization is larger
+ * than the cap is cut down deterministically, and every cut is recorded in a {@value #FIELD} object
+ * on the payload so data is never dropped silently.
  * <p>
  * Each step takes the largest cuttable value (an array with elements, or a string longer than
  * {@value #MIN_STRING_CHARS} characters; ties go to the first in document order), and removes
- * elements from the end of the array, or characters from the end of the string, until the excess is
- * gone or that value is used up. Steps repeat until the payload fits. The {@value #FIELD} and
+ * elements from the end of the array, or characters from the end of the string (never splitting a
+ * code point), until the excess is gone or that value is used up. After every step the
+ * {@link Reconciler} recomputes counts that depend on the cut arrays, and the payload is measured
+ * again, so the counts always describe the final arrays. The {@value #FIELD} and
  * {@link McpProvenance#FIELD} objects are never cut. If nothing cuttable is left and the payload is
  * still too large, it is replaced by the truncation note and provenance alone.
+ * <p>
+ * The cap must be at least {@link #MIN_PAYLOAD_BYTES}; that always leaves room for the fallback,
+ * so the result is guaranteed to fit.
  */
 final class McpResultCap {
     static final String FIELD = "truncation";
     static final String STRING_MARKER = "... [truncated]";
     static final int MIN_STRING_CHARS = 200;
+    /**
+     * Smallest payload cap accepted. The fallback (truncation note plus provenance, including
+     * oncokb.org links) is well under this.
+     */
+    static final int MIN_PAYLOAD_BYTES = 3 * 1024;
     private static final int MAX_STEPS = 1000;
+
+    /**
+     * Recomputes payload fields that depend on arrays the cap cut.
+     */
+    interface Reconciler {
+        void reconcile(ObjectNode payload, JsonNode cuts);
+    }
+
+    static final Reconciler NO_RECONCILE = (payload, cuts) -> {
+    };
 
     private McpResultCap() {
     }
 
-    /**
-     * Cuts {@code payload} in place to at most {@code maxBytes} serialized bytes, if possible, and
-     * returns it (or its replacement when nothing else would fit).
-     */
     static ObjectNode apply(ObjectMapper mapper, ObjectNode payload, int maxBytes) throws JsonProcessingException {
+        return apply(mapper, payload, maxBytes, NO_RECONCILE);
+    }
+
+    /**
+     * Cuts {@code payload} in place to at most {@code maxBytes} serialized bytes and returns it, or
+     * its replacement when nothing else would fit.
+     *
+     * @throws IllegalArgumentException if {@code maxBytes} is below {@link #MIN_PAYLOAD_BYTES}
+     */
+    static ObjectNode apply(ObjectMapper mapper, ObjectNode payload, int maxBytes, Reconciler reconciler) throws JsonProcessingException {
+        if (maxBytes < MIN_PAYLOAD_BYTES) {
+            throw new IllegalArgumentException("The result size cap must be at least " + MIN_PAYLOAD_BYTES + " bytes, got " + maxBytes);
+        }
         int originalBytes = size(mapper, payload);
         if (originalBytes <= maxBytes) {
             return payload;
@@ -44,8 +73,8 @@ final class McpResultCap {
         note.put("truncated", true);
         note.put("maxBytes", maxBytes);
         note.put("originalBytes", originalBytes);
-        note.put("message", "The result exceeded the " + maxBytes + "-byte limit, so the values listed in cuts were shortened. "
-            + "Narrow the query (filters, a smaller limit, or detail=compact) or page with offset to see the rest.");
+        note.put("message", "The result exceeded the " + maxBytes + "-byte limit, so the values listed in cuts were shortened, and the counts in the result describe what is left. "
+            + "Narrow the query (filters, a smaller limit, or detail=compact) or page with nextOffset to see the rest.");
         ObjectNode cuts = note.putObject("cuts");
         // The note goes before provenance so provenance stays last.
         JsonNode provenance = payload.remove(McpProvenance.FIELD);
@@ -65,17 +94,36 @@ final class McpResultCap {
                 break;
             }
             cut(mapper, candidate, excess, cuts);
+            reconciler.reconcile(payload, cuts);
         }
         if (size(mapper, payload) <= maxBytes) {
             return payload;
         }
+        return fallback(mapper, note, provenance, maxBytes);
+    }
 
-        ObjectNode replacement = payload.objectNode();
+    /**
+     * The truncation note and provenance alone. Fits any cap of at least
+     * {@link #MIN_PAYLOAD_BYTES}; if it somehow does not, the provenance links and then the
+     * note's details are dropped, and the size is checked once more.
+     */
+    private static ObjectNode fallback(ObjectMapper mapper, ObjectNode note, JsonNode provenance, int maxBytes) throws JsonProcessingException {
         note.remove("cuts");
         note.put("message", "The result exceeded the " + maxBytes + "-byte limit and could not be shortened to fit, so it was omitted. Narrow the query.");
+        ObjectNode replacement = note.objectNode();
         replacement.set(FIELD, note);
         if (provenance != null) {
             replacement.set(McpProvenance.FIELD, provenance);
+        }
+        if (size(mapper, replacement) > maxBytes && provenance instanceof ObjectNode) {
+            ((ObjectNode) provenance).remove(McpProvenance.LINKS_FIELD);
+        }
+        if (size(mapper, replacement) > maxBytes) {
+            note.remove("originalBytes");
+            note.put("message", "Result omitted: too large.");
+        }
+        if (size(mapper, replacement) > maxBytes) {
+            throw new IllegalStateException("Truncation fallback of " + size(mapper, replacement) + " bytes exceeds the " + maxBytes + "-byte cap");
         }
         return replacement;
     }
@@ -150,14 +198,15 @@ final class McpResultCap {
                 record = cuts.putObject(candidate.path);
                 record.put("originalChars", value.length());
             }
-            int keep = Math.max(0, value.length() - target - STRING_MARKER.length());
-            String shortened = value.substring(0, keep) + STRING_MARKER;
+            // Characters are at least one byte, so cutting target chars removes at least target bytes.
+            String kept = McpText.prefix(value, value.length() - target - STRING_MARKER.length());
+            String shortened = kept + STRING_MARKER;
             if (candidate.parent.isObject()) {
                 ((ObjectNode) candidate.parent).set(candidate.key, TextNode.valueOf(shortened));
             } else {
                 ((ArrayNode) candidate.parent).set(candidate.index, TextNode.valueOf(shortened));
             }
-            record.put("returnedChars", keep);
+            record.put("returnedChars", kept.length());
         }
     }
 

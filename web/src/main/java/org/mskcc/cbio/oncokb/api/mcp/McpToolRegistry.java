@@ -58,17 +58,20 @@ public class McpToolRegistry {
     private static final String DEFAULT_REFERENCE_GENOME = "GRCh37";
     // Name of the links object inside the provenance object. It is not a REST response field.
     static final String LINKS_FIELD = McpProvenance.LINKS_FIELD;
-    private static final String LINKS_NOTE = " By default the result is a compact summary: the resolved query, oncogenic/pathogenic call, mutation effect, hotspot and VUS flags, highest sensitive/resistance/diagnostic/prognostic/FDA levels, short summaries, and the top treatments ordered by level (treatmentLimit, default "
-        + McpCompaction.DEFAULT_TREATMENT_LIMIT + "), with treatmentsTotal/treatmentsReturned/treatmentsTruncated counts. Pass detail=\"full\" for the complete OncoKB annotation (still subject to the result size cap; a cut result has a truncation object). "
+    private static final String LINKS_NOTE = " By default the result is a compact summary: the resolved query, oncogenic/pathogenic call, mutation effect, hotspot and VUS flags, highest sensitive/resistance/diagnostic/prognostic/FDA levels, short summaries, and the highest-level therapeutic evidence rows (treatmentLimit, default "
+        + McpCompaction.DEFAULT_TREATMENT_LIMIT + "). The rows mix sensitivity and resistance evidence, ordered by level (LEVEL_R1 and LEVEL_1 first, LEVEL_R2 last); each row's evidence field says sensitivity or resistance, so a resistance row is not a recommended treatment. "
+        + "Counts: treatmentsTotal, treatmentsReturned, treatmentsTruncated, sensitiveTreatmentsTotal, resistanceTreatmentsTotal. Pass detail=\"full\" for the complete OncoKB annotation (still subject to the result size cap; a cut result has a truncation object). "
         + "The provenance object has the data version, " + LINKS_FIELD + " links to the oncokb.org gene, alteration, and cancer type pages (share them with the user so they can read the full curation), the citation, and the research-use disclaimer.";
-    private static final String DETAIL = "compact (default): summary with the top treatments. full: the complete OncoKB annotation, as the REST API returns it.";
-    private static final String TREATMENT_LIMIT = "With detail=compact, the maximum number of treatments to return, most important level first (LEVEL_1/LEVEL_R1 down to LEVEL_R2). Default "
+    private static final String DETAIL = "compact (default): summary with the highest-level therapeutic evidence rows. full: the complete OncoKB annotation, as the REST API returns it.";
+    private static final String TREATMENT_LIMIT = "With detail=compact, the maximum number of therapeutic evidence rows (sensitivity and resistance, each labelled) to return, highest level first (LEVEL_R1/LEVEL_1 down to LEVEL_R2). Default "
         + McpCompaction.DEFAULT_TREATMENT_LIMIT + ".";
     private static final String PAGE_LIMIT = "Maximum number of genes to return. Default " + McpCompaction.DEFAULT_PAGE_LIMIT + ", maximum " + McpCompaction.MAX_PAGE_LIMIT + ".";
     private static final String PAGE_OFFSET = "Number of matching genes to skip, for paging. Use nextOffset from the previous page. Default 0.";
-    private static final String HUGO_SYMBOLS = "Only return these genes (case-insensitive; gene aliases match too). A JSON array or a comma-separated string. Example: [\"BRAF\", \"KRAS\"]";
+    private static final String HUGO_SYMBOLS = "Only return these genes (case-insensitive; gene aliases listed in geneAliases match too). A JSON array of strings or a comma-separated string. Example: [\"BRAF\", \"KRAS\"]";
+    // Curated gene entries carry no aliases, so this filter matches the official symbol only.
+    private static final String CURATED_HUGO_SYMBOLS = "Only return these genes, matched case-insensitively against the official HUGO symbol only (curated gene entries carry no aliases; use hugoSymbol for alias lookup of a single gene). A JSON array of strings or a comma-separated string. Example: [\"BRAF\", \"KRAS\"]";
     private static final String GENE_TYPES = "Only return genes of these types. ONCOGENE_AND_TSG is its own type, so ask for [\"ONCOGENE\", \"ONCOGENE_AND_TSG\"] to get every gene that acts as an oncogene.";
-    private static final String GENE_LIST_NOTE = " Filtered and paged on the server: the result states total (after filters), totalUnfiltered, offset, limit, returned, hasMore and nextOffset, and each gene has a genePage link where OncoKB has a gene page. A provenance object gives the data version, citation and research-use disclaimer.";
+    private static final String GENE_LIST_NOTE = " Filtered and paged on the server: the result states total (after filters), totalUnfiltered, offset, limit, returned, hasMore and nextOffset (all computed after any size-cap cut; a cut page also has suggestedLimit, and a page where nothing fits has recovery instead of nextOffset), and each gene has a genePage link where OncoKB has a gene page. A provenance object gives the data version, citation and research-use disclaimer.";
     static final String CANCER_GENES_PAGE = OncoKBPageLinks.BASE_URL + "/cancer-genes";
 
     // Built the same way as Spring MVC's Jackson converter, so results match REST responses.
@@ -296,7 +299,7 @@ public class McpToolRegistry {
                 .string("version", VERSION)
                 .bool("includeEvidence", "Include gene summary and background. Default false for MCP (the REST endpoint defaults to true), to keep results small.", false)
                 .string("hugoSymbol", "The gene symbol used in Human Genome Organisation. Gene aliases are accepted. The symbol is case-sensitive. When specified, only the curated gene matching this symbol is returned. Only supported for the latest data version, so it may be combined with version only when that version is the latest. Example: BRAF")
-                .stringArray("hugoSymbols", HUGO_SYMBOLS)
+                .stringArray("hugoSymbols", CURATED_HUGO_SYMBOLS)
                 .stringEnumArray("geneTypes", GENE_TYPES, GeneType.class)
                 .integer("limit", PAGE_LIMIT, McpCompaction.DEFAULT_PAGE_LIMIT, 1, McpCompaction.MAX_PAGE_LIMIT)
                 .integer("offset", PAGE_OFFSET, 0, 0, Integer.MAX_VALUE),

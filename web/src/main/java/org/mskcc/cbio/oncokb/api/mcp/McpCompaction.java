@@ -32,10 +32,12 @@ final class McpCompaction {
     static final int MAX_TREATMENT_LIMIT = 50;
     static final int DEFAULT_PAGE_LIMIT = 50;
     static final int MAX_PAGE_LIMIT = 500;
+    static final String EVIDENCE_SENSITIVITY = "sensitivity";
+    static final String EVIDENCE_RESISTANCE = "resistance";
 
     // Query fields kept in the compact summary, in output order.
     private static final String[] QUERY_FIELDS = {
-        "hugoSymbol", "entrezGeneId", "alteration", "alterationType", "svType", "consequence",
+        "hugoSymbol", "entrezGeneId", "alteration", "hgvs", "alterationType", "svType", "consequence",
         "tumorType", "referenceGenome", "hgvsInfo", "canonicalTranscript",
     };
     // Top-level scalar annotation fields kept as they are, in output order.
@@ -118,9 +120,17 @@ final class McpCompaction {
         for (int i = 0; i < returned; i++) {
             compactTreatments.add(compactTreatment(treatments.get(i)));
         }
+        int resistance = 0;
+        for (JsonNode treatment : treatments) {
+            if (EVIDENCE_RESISTANCE.equals(evidenceDirection(text(treatment.get("level"))))) {
+                resistance++;
+            }
+        }
         out.put("treatmentsTotal", treatments.size());
         out.put("treatmentsReturned", returned);
         out.put("treatmentsTruncated", returned < treatments.size());
+        out.put("sensitiveTreatmentsTotal", treatments.size() - resistance);
+        out.put("resistanceTreatmentsTotal", resistance);
 
         out.put("diagnosticImplicationsTotal", arraySize(full.get("diagnosticImplications")));
         out.put("prognosticImplicationsTotal", arraySize(full.get("prognosticImplications")));
@@ -179,6 +189,10 @@ final class McpCompaction {
             }
         }
         out.put("drugs", String.join(" + ", drugs));
+        String direction = evidenceDirection(text(treatment.get("level")));
+        if (direction != null) {
+            out.put("evidence", direction);
+        }
         copyIfPresent(treatment, out, "level");
         copyIfPresent(treatment, out, "fdaLevel");
         String cancerTypeName = cancerTypeName(treatment.path("levelAssociatedCancerType"));
@@ -190,6 +204,76 @@ final class McpCompaction {
             out.set("alterations", alterations.deepCopy());
         }
         return out;
+    }
+
+    /**
+     * Whether a therapeutic level is evidence of {@value #EVIDENCE_SENSITIVITY} or of
+     * {@value #EVIDENCE_RESISTANCE} to the drugs (from {@link LevelUtils}), or null for a level
+     * that is neither.
+     */
+    static String evidenceDirection(String level) {
+        if (level == null) {
+            return null;
+        }
+        LevelOfEvidence parsed;
+        try {
+            parsed = LevelOfEvidence.valueOf(level);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+        if (LevelUtils.THERAPEUTIC_RESISTANCE_LEVELS.contains(parsed)) {
+            return EVIDENCE_RESISTANCE;
+        }
+        if (LevelUtils.THERAPEUTIC_SENSITIVE_LEVELS.contains(parsed)) {
+            return EVIDENCE_SENSITIVITY;
+        }
+        return null;
+    }
+
+    /**
+     * Brings the counts of a shaped payload back in line with its arrays after the size cap cut
+     * them (see {@link McpResultCap}). Every count, flag and next-page offset is recomputed from
+     * the final arrays:
+     * <ul>
+     *     <li>compact annotations: {@code treatmentsReturned} and {@code treatmentsTruncated}</li>
+     *     <li>gene pages: {@code returned}, {@code hasMore} and {@code nextOffset}. When the cap cut
+     *     the page, {@code suggestedLimit} gives a page size that fits. When not even one gene
+     *     fits, there is no {@code nextOffset} (so a client cannot loop on the same offset) and
+     *     {@code recovery} says how to narrow the request.</li>
+     * </ul>
+     *
+     * @param cuts the cap's record of cut JSON pointers
+     */
+    static void reconcile(ObjectNode payload, JsonNode cuts) {
+        JsonNode treatments = payload.get("treatments");
+        if (treatments != null && treatments.isArray() && payload.has("treatmentsTotal")) {
+            int returned = treatments.size();
+            payload.put("treatmentsReturned", returned);
+            payload.put("treatmentsTruncated", returned < payload.get("treatmentsTotal").asInt());
+        }
+        JsonNode genes = payload.get("genes");
+        if (genes != null && genes.isArray() && payload.has("total") && payload.has("offset")) {
+            int total = payload.get("total").asInt();
+            int offset = payload.get("offset").asInt();
+            int returned = genes.size();
+            boolean hasMore = offset + returned < total;
+            payload.put("returned", returned);
+            payload.put("hasMore", hasMore);
+            payload.remove("nextOffset");
+            payload.remove("suggestedLimit");
+            payload.remove("recovery");
+            if (hasMore && returned > 0) {
+                payload.put("nextOffset", offset + returned);
+            }
+            if (cuts != null && cuts.has("/genes")) {
+                if (returned > 0) {
+                    payload.put("suggestedLimit", returned);
+                } else if (hasMore) {
+                    payload.put("recovery", "Not even one gene at this offset fits the result size limit, so no nextOffset is given. "
+                        + "Retry with includeEvidence=false, or filter to the genes you need with hugoSymbols.");
+                }
+            }
+        }
     }
 
     /**
@@ -347,7 +431,7 @@ final class McpCompaction {
         }
         String value = requested.trim().toLowerCase(Locale.ROOT);
         if (!DETAIL_COMPACT.equals(value) && !DETAIL_FULL.equals(value)) {
-            throw new McpToolException("Invalid value '" + requested + "' for argument 'detail'. Allowed values: " + DETAIL_COMPACT + ", " + DETAIL_FULL + ".");
+            throw new McpToolException("Invalid value '" + McpText.echo(requested) + "' for argument 'detail'. Allowed values: " + DETAIL_COMPACT + ", " + DETAIL_FULL + ".");
         }
         return value;
     }

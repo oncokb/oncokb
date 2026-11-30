@@ -26,6 +26,10 @@ import java.util.Set;
  *     Default: none.</li>
  *     <li>{@value #MAX_REQUEST_BYTES}: largest accepted request body. Default
  *     {@value #DEFAULT_MAX_REQUEST_BYTES}.</li>
+ *     <li>{@value #MAX_RESULT_BYTES}: largest serialized tool result, error results included.
+ *     Larger results are cut down and say so (see {@link McpResultCap}). Default
+ *     {@value #DEFAULT_MAX_RESULT_BYTES}; values below {@link #MIN_RESULT_BYTES} (4096) stop
+ *     startup.</li>
  * </ul>
  */
 public final class McpSettings {
@@ -35,6 +39,8 @@ public final class McpSettings {
     static final int DEFAULT_MAX_REQUEST_BYTES = 64 * 1024;
     public static final String MAX_RESULT_BYTES = "mcp.max_result_bytes";
     static final int DEFAULT_MAX_RESULT_BYTES = 32 * 1024;
+    /** Smallest accepted result cap: room for the capped payload's fallback plus the text content. */
+    static final int MIN_RESULT_BYTES = McpResultCap.MIN_PAYLOAD_BYTES + McpToolResult.TEXT_RESERVE_BYTES;
 
     private McpSettings() {
     }
@@ -51,8 +57,19 @@ public final class McpSettings {
         return positiveInt(MAX_REQUEST_BYTES, DEFAULT_MAX_REQUEST_BYTES);
     }
 
+    /**
+     * The configured result cap. A value below {@link #MIN_RESULT_BYTES}, where the cap could not
+     * be honoured, is a configuration error and stops startup.
+     */
     public static int maxResultBytes() {
-        return positiveInt(MAX_RESULT_BYTES, DEFAULT_MAX_RESULT_BYTES);
+        return checkMaxResultBytes(positiveInt(MAX_RESULT_BYTES, DEFAULT_MAX_RESULT_BYTES));
+    }
+
+    static int checkMaxResultBytes(int value) {
+        if (value < MIN_RESULT_BYTES) {
+            throw new IllegalArgumentException(MAX_RESULT_BYTES + " must be at least " + MIN_RESULT_BYTES + " bytes, got " + value);
+        }
+        return value;
     }
 
     private static int positiveInt(String property, int defaultValue) {

@@ -66,7 +66,7 @@ public class McpController {
         + "Use the annotate_* tools to get the oncogenicity, mutation effect, levels of evidence, and treatments for a somatic or germline alteration in a tumor type. "
         + "Tumor types use OncoTree codes or names. "
         + "Use the levels* tools to learn what each level of evidence means, and info for the data version. "
-        + "Annotation tools return a compact summary with the top treatments by default; pass detail=full only when the complete annotation is needed. "
+        + "Annotation tools return a compact summary with the highest-level therapeutic evidence rows by default (each row is labelled sensitivity or resistance); pass detail=full only when the complete annotation is needed. "
         + "Gene list tools are filtered and paged; use hugoSymbols/geneTypes filters and nextOffset instead of fetching everything. "
         + "Answer only from what OncoKB returns. Every result has a provenance object: cite its dataVersion and citation, include its oncokbLinks (oncokb.org gene, alteration, and cancer type pages) in your answer, and keep its research-use disclaimer. "
         + "If a result has a truncation object, say that the result was cut and how.";
@@ -89,7 +89,7 @@ public class McpController {
     }
 
     void setMaxResultBytes(int maxResultBytes) {
-        this.maxResultBytes = maxResultBytes;
+        this.maxResultBytes = McpSettings.checkMaxResultBytes(maxResultBytes);
     }
 
     @RequestMapping(value = "/mcp", method = RequestMethod.POST)
@@ -294,7 +294,7 @@ public class McpController {
         String name = nameNode.asText();
         McpTool tool = toolRegistry.getTool(name);
         if (tool == null) {
-            return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Unknown tool: " + name);
+            return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Unknown tool: " + McpText.echo(name));
         }
         JsonNode argumentsNode = params.get("arguments");
         if (argumentsNode != null && !argumentsNode.isNull() && !argumentsNode.isObject()) {
@@ -305,16 +305,16 @@ public class McpController {
         ObjectNode result;
         try {
             McpArguments arguments = new McpArguments(argumentsNode, McpSchema.propertyNames(tool.inputSchema));
-            result = McpToolResult.success(mapper, shapeResult(tool.handler.call(arguments)));
+            result = McpToolResult.success(mapper, shapeResult(tool.handler.call(arguments)), maxResultBytes);
             LOG.info("MCP tools/call {} succeeded in {} ms", tool.name, System.currentTimeMillis() - start);
         } catch (McpToolException | ApiHttpErrorException e) {
             // Bad arguments, or a 4xx-style validation error from the shared REST service code. MCP
             // reports input validation failures as tool execution errors so the model can correct
             // itself, not as JSON-RPC protocol errors.
-            result = McpToolResult.error(mapper, e.getMessage());
+            result = errorResult(McpToolResult.ERROR_INVALID_REQUEST, e.getMessage());
             LOG.warn("MCP tools/call {} returned a tool error in {} ms: {}", tool.name, System.currentTimeMillis() - start, e.getMessage());
         } catch (Exception e) {
-            result = McpToolResult.error(mapper, "OncoKB failed to process this request. Please try again later.");
+            result = errorResult(McpToolResult.ERROR_INTERNAL, "OncoKB failed to process this request. Please try again later.");
             LOG.error("MCP tools/call {} failed in {} ms", tool.name, System.currentTimeMillis() - start, e);
         }
         return JsonRpc.result(mapper, id, result);
@@ -335,7 +335,27 @@ public class McpController {
             payload.set("result", tree == null ? mapper.nullNode() : tree);
         }
         McpProvenance.apply(payload, toolRegistry.currentDataVersion());
-        return McpResultCap.apply(mapper, payload, maxResultBytes);
+        return McpResultCap.apply(mapper, payload, maxResultBytes - McpToolResult.TEXT_RESERVE_BYTES, McpCompaction::reconcile);
+    }
+
+    private ObjectNode errorProvenance() {
+        return (ObjectNode) McpProvenance.apply(mapper.createObjectNode(), toolRegistry.currentDataVersion()).get(McpProvenance.FIELD);
+    }
+
+    /**
+     * An internal-error tool result. Building it must not fail the request, so if even the
+     * provenance cannot be built the result goes out without it.
+     */
+    private ObjectNode errorResult(String kind, String message) {
+        try {
+            return McpToolResult.error(mapper, kind, message, errorProvenance(), maxResultBytes);
+        } catch (Exception | LinkageError e) {
+            ObjectNode result = mapper.createObjectNode();
+            result.putArray("content").addObject().put("type", "text")
+                .put("text", McpText.truncateUtf8(message == null ? "" : message, McpToolResult.MAX_TEXT_BYTES, McpText.ELLIPSIS));
+            result.put("isError", true);
+            return result;
+        }
     }
 
     private ObjectNode listResources() {
