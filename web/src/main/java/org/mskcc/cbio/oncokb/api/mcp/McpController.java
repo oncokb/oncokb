@@ -63,11 +63,12 @@ public class McpController {
 
     private static final Logger LOG = LoggerFactory.getLogger(McpController.class);
     private static final String INSTRUCTIONS = "OncoKB is a precision oncology knowledge base. "
-        + "Use the annotate_* tools to get the oncogenicity, mutation effect, levels of evidence, and treatments for a somatic or germline alteration in a tumor type. "
-        + "Tumor types use OncoTree codes or names. "
-        + "Use the levels* tools to learn what each level of evidence means, and info for the data version. "
-        + "Answer only from what OncoKB returns, and cite the dataVersion. "
-        + "Annotation results include an oncokbLinks object with oncokb.org page links for the gene, alteration, and cancer type; include them in your answer.";
+        + "Read the guide resource oncokb://guides/overview before using the tools; it explains which tool to use for a question, "
+        + "somatic vs germline annotation, copy number and structural variants, and why tumor type matters. "
+        + "Call tools/list for the current tools; use the levels* tools and oncokb://guides/evidence-levels to interpret levels, "
+        + "and pass a tumor type when the question is about a specific indication. "
+        + "Answer only from what OncoKB returns and cite the data version. "
+        + "OncoKB data is for research use only: do not redistribute it and do not use it clinically without a license.";
 
     // Built the same way as Spring MVC's Jackson converter, so tool output matches REST responses.
     private final ObjectMapper mapper = Jackson2ObjectMapperBuilder.json().build();
@@ -320,7 +321,7 @@ public class McpController {
             node.put("uri", resource.uri);
             node.put("name", resource.name);
             node.put("description", resource.description);
-            node.put("mimeType", McpResourceRegistry.MIME_TYPE);
+            node.put("mimeType", resource.mimeType);
         }
         return result;
     }
@@ -338,11 +339,11 @@ public class McpController {
             return error;
         }
         try {
-            String text = mapper.writeValueAsString(resource.reader.read());
+            String text = resource.readText(mapper);
             ObjectNode result = mapper.createObjectNode();
             ObjectNode contents = result.putArray("contents").addObject();
             contents.put("uri", resource.uri);
-            contents.put("mimeType", McpResourceRegistry.MIME_TYPE);
+            contents.put("mimeType", resource.mimeType);
             contents.put("text", text);
             return JsonRpc.result(mapper, id, result);
         } catch (Exception e) {
