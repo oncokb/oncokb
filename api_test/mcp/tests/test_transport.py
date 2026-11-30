@@ -88,11 +88,8 @@ def test_allowed_origin_ok(mcp_url, record):
     assert ALLOWED_ORIGIN in r.headers.get_list("access-control-allow-origin")
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Server bug: the wildcard Tomcat CorsFilter mapped after McpOriginFilter (web-enterprise.xml) still "
-    "adds 'Access-Control-Allow-Origin: *' to MCP responses, so an allowed browser origin gets two "
-    "values and the browser rejects the response. Flip to a normal test once fixed."))
 def test_allowed_origin_single_cors_header(mcp_url, record):
+    # Exactly one value: the wildcard Tomcat CorsFilter must not add a second '*' (fixed in #4283).
     r = raw_post(mcp_url, initialize(), headers={"Origin": ALLOWED_ORIGIN}, name="initialize")
     assert r.headers.get_list("access-control-allow-origin") == [ALLOWED_ORIGIN]
 

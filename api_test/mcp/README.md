@@ -86,12 +86,11 @@ Each run writes:
 The markdown summary is printed and also appended to `$GITHUB_STEP_SUMMARY` in Actions. Latency is
 recorded as a trend and never gated. An empty selection exits non-zero.
 
-## Known server issues the suite pins
+## Known server and data issues
 
-- `test_transport.py::test_allowed_origin_single_cors_header` is a strict xfail. The wildcard
-  Tomcat `CorsFilter` in `web-enterprise.xml` still adds `Access-Control-Allow-Origin: *` after
-  `McpOriginFilter` set the allowed origin, so the response carries two values and browsers reject
-  it. When it's fixed the test will XPASS, which fails the run. Remove the marker then.
 - In demo data, named fusions (`EZR-ROS1 Fusion`) don't match current queries (`EZR::ROS1 Fusion`),
   so they fall back to the gene's `Fusions` call. The gold cases assert only class-level fusion
   behavior.
+- `test_transport.py::test_allowed_origin_single_cors_header` guards the duplicate
+  `Access-Control-Allow-Origin` bug fixed in #4283 (the wildcard Tomcat `CorsFilter` used to add
+  `*` after `McpOriginFilter` set the allowed origin).
