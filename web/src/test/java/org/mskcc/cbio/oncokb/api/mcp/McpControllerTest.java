@@ -485,12 +485,15 @@ public class McpControllerTest {
         }
         String previous = System.getProperty(McpSettings.MAX_RESULT_BYTES);
         try {
-            System.setProperty(McpSettings.MAX_RESULT_BYTES, "100");
-            try {
-                McpSettings.maxResultBytes();
-                fail("expected startup to stop on a cap below the minimum");
-            } catch (IllegalArgumentException e) {
-                assertTrue(e.getMessage().contains(String.valueOf(McpSettings.MIN_RESULT_BYTES)));
+            // Zero and negative values are rejected too, not replaced by the default.
+            for (String invalid : Arrays.asList("100", "0", "-1", String.valueOf(McpSettings.MIN_RESULT_BYTES - 1), "lots")) {
+                System.setProperty(McpSettings.MAX_RESULT_BYTES, invalid);
+                try {
+                    McpSettings.maxResultBytes();
+                    fail("expected startup to stop on mcp.max_result_bytes=" + invalid);
+                } catch (IllegalArgumentException e) {
+                    assertTrue(e.getMessage(), e.getMessage().contains(String.valueOf(McpSettings.MIN_RESULT_BYTES)));
+                }
             }
             System.setProperty(McpSettings.MAX_RESULT_BYTES, String.valueOf(McpSettings.MIN_RESULT_BYTES));
             assertEquals(McpSettings.MIN_RESULT_BYTES, McpSettings.maxResultBytes());

@@ -7,7 +7,10 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -31,6 +34,8 @@ final class McpResultCap {
     static final String FIELD = "truncation";
     static final String STRING_MARKER = "... [truncated]";
     static final int MIN_STRING_CHARS = 200;
+    static final String OMITTED_LINKS_FIELD = "omittedProvenanceLinks";
+    private static final String GENE_LINK = "gene";
     /**
      * Smallest payload cap accepted. The fallback (truncation note plus provenance, including
      * oncokb.org links) is well under this.
@@ -104,8 +109,10 @@ final class McpResultCap {
 
     /**
      * The truncation note and provenance alone. Fits any cap of at least
-     * {@link #MIN_PAYLOAD_BYTES}; if it somehow does not, the provenance links and then the
-     * note's details are dropped, and the size is checked once more.
+     * {@link #MIN_PAYLOAD_BYTES} with ordinary links. If oversized provenance links keep it from
+     * fitting, links are dropped one at a time (the gene page last) and each dropped name is listed
+     * in the note's {@value #OMITTED_LINKS_FIELD}; then the note's details are shortened, and the
+     * size is checked once more.
      */
     private static ObjectNode fallback(ObjectMapper mapper, ObjectNode note, JsonNode provenance, int maxBytes) throws JsonProcessingException {
         note.remove("cuts");
@@ -115,8 +122,28 @@ final class McpResultCap {
         if (provenance != null) {
             replacement.set(McpProvenance.FIELD, provenance);
         }
-        if (size(mapper, replacement) > maxBytes && provenance instanceof ObjectNode) {
-            ((ObjectNode) provenance).remove(McpProvenance.LINKS_FIELD);
+        JsonNode links = provenance == null ? null : provenance.get(McpProvenance.LINKS_FIELD);
+        if (size(mapper, replacement) > maxBytes && links instanceof ObjectNode && links.size() > 0) {
+            ObjectNode linkNode = (ObjectNode) links;
+            ArrayNode omitted = note.putArray(OMITTED_LINKS_FIELD);
+            note.put("message", note.get("message").asText() + " Provenance links listed in " + OMITTED_LINKS_FIELD + " were also left out to fit.");
+            // Drop the other links in reverse order, keeping the gene page as long as possible.
+            List<String> order = new ArrayList<>();
+            linkNode.fieldNames().forEachRemaining(order::add);
+            Collections.reverse(order);
+            if (order.remove(GENE_LINK)) {
+                order.add(GENE_LINK);
+            }
+            for (String name : order) {
+                if (size(mapper, replacement) <= maxBytes) {
+                    break;
+                }
+                linkNode.remove(name);
+                omitted.add(name);
+            }
+            if (linkNode.size() == 0) {
+                ((ObjectNode) provenance).remove(McpProvenance.LINKS_FIELD);
+            }
         }
         if (size(mapper, replacement) > maxBytes) {
             note.remove("originalBytes");

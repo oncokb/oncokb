@@ -62,7 +62,19 @@ public final class McpSettings {
      * be honoured, is a configuration error and stops startup.
      */
     public static int maxResultBytes() {
-        return checkMaxResultBytes(positiveInt(MAX_RESULT_BYTES, DEFAULT_MAX_RESULT_BYTES));
+        // Validated as written: unlike the request limit, a zero, negative or non-numeric value is
+        // rejected rather than replaced by the default. Only an unset property uses the default.
+        String value = StringUtils.trimToNull(PropertiesUtils.getProperties(MAX_RESULT_BYTES));
+        if (value == null) {
+            return DEFAULT_MAX_RESULT_BYTES;
+        }
+        int parsed;
+        try {
+            parsed = Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(MAX_RESULT_BYTES + " must be an integer of at least " + MIN_RESULT_BYTES + " bytes, got '" + value + "'");
+        }
+        return checkMaxResultBytes(parsed);
     }
 
     static int checkMaxResultBytes(int value) {

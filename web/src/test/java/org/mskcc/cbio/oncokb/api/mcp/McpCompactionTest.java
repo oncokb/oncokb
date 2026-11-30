@@ -249,6 +249,27 @@ public class McpCompactionTest {
     }
 
     @Test
+    public void fallbackDropsOversizedProvenanceLinksExplicitlyAndKeepsTheGenePage() throws Exception {
+        Map<String, String> links = new LinkedHashMap<>();
+        links.put("gene", "https://www.oncokb.org/gene/BRAF/somatic");
+        links.put("alteration", "https://www.oncokb.org/gene/BRAF/somatic/" + repeat('A', 4000));
+        links.put("cancerType", "https://www.oncokb.org/gene/BRAF/somatic/V600E/Melanoma");
+        ObjectNode payload = McpProvenance.withLinks(mapper.createObjectNode().put("oncogenic", "Oncogenic"), links);
+        McpProvenance.apply(payload, "v1");
+        ObjectNode cut = McpResultCap.apply(mapper, payload, McpResultCap.MIN_PAYLOAD_BYTES);
+
+        assertTrue(McpResultCap.size(mapper, cut) <= McpResultCap.MIN_PAYLOAD_BYTES);
+        assertTrue(cut.at("/truncation/truncated").asBoolean());
+        assertEquals("https://www.oncokb.org/gene/BRAF/somatic", cut.at("/provenance/oncokbLinks/gene").asText());
+        assertTrue(cut.at("/provenance/oncokbLinks/alteration").isMissingNode());
+        assertEquals("links that fit are kept", "https://www.oncokb.org/gene/BRAF/somatic/V600E/Melanoma", cut.at("/provenance/oncokbLinks/cancerType").asText());
+        assertEquals("[\"alteration\"]", cut.at("/truncation/omittedProvenanceLinks").toString());
+        assertTrue(cut.at("/truncation/message").asText().contains("omittedProvenanceLinks"));
+        assertEquals(McpProvenance.DISCLAIMER, cut.at("/provenance/disclaimer").asText());
+        assertEquals("v1", cut.at("/provenance/dataVersion").asText());
+    }
+
+    @Test
     public void stringCutsKeepCodePointsWhole() throws Exception {
         StringBuilder emoji = new StringBuilder();
         for (int i = 0; i < 3000; i++) {
