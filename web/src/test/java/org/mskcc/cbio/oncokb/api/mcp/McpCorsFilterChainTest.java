@@ -55,6 +55,8 @@ public class McpCorsFilterChainTest {
     private static final String ACAO = "Access-Control-Allow-Origin";
     private static final String INIT = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":"
         + "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}";
+    private static final List<String> ALIASES = Arrays.asList(
+        "/api/v1/mcp/", "/api/v1/mcp;jsessionid=x", "/api/v1/mcp.json", "/api/v1/%6Dcp", "/api/v1/mcp/;jsessionid=x");
     private static final List<String> PROPERTIES = Arrays.asList(McpSettings.ENABLED, McpSettings.ALLOWED_ORIGINS);
 
     private final Map<String, String> savedProperties = new LinkedHashMap<>();
@@ -170,7 +172,7 @@ public class McpCorsFilterChainTest {
     @Test
     public void nonCanonicalAliasesNeverReachAnMcpHandler() throws Exception {
         MockMvc mvc = chain(ENTERPRISE_XML);
-        for (String alias : Arrays.asList("/api/v1/mcp/", "/api/v1/mcp;jsessionid=x", "/api/v1/mcp.json", "/api/v1/%6Dcp", "/api/v1/mcp/;jsessionid=x")) {
+        for (String alias : ALIASES) {
             for (HttpMethod method : Arrays.asList(HttpMethod.POST, HttpMethod.GET, HttpMethod.DELETE, HttpMethod.PUT, HttpMethod.HEAD, HttpMethod.OPTIONS)) {
                 for (String origin : Arrays.asList(null, OTHER_ORIGIN, ALLOWED_ORIGIN)) {
                     String label = method + " " + alias + " Origin=" + origin;
@@ -187,6 +189,42 @@ public class McpCorsFilterChainTest {
                         assertEquals(label, Collections.singletonList("*"), response.getHeaders(ACAO));
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * Methods no MCP mapping lists. Spring's FrameworkServlet dispatches methods it cannot resolve
+     * (PROPFIND, made-up ones) straight to the DispatcherServlet, skipping HttpServlet's 501, so they
+     * reach handler matching. On an alias they must not produce Spring's own 405 with an Allow list
+     * built from the MCP mappings: the response must equal the unknown-path response. On the
+     * canonical path they get the MCP 405 ({@code Allow: POST}) and never the wildcard. TRACE is
+     * included even though FrameworkServlet answers it itself (dispatchTraceRequest is off) and
+     * Tomcat's connector rejects it first in deployment (allowTrace=false).
+     */
+    @Test
+    public void unmappedMethodsNeverExposeTheMcpMappings() throws Exception {
+        MockMvc mvc = chain(ENTERPRISE_XML);
+        for (String method : Arrays.asList("PROPFIND", "MKCOL", "FOO", "TRACE")) {
+            Snapshot unknownPath = snapshot(perform(mvc, request(method, URI.create("/api/v1/no-such-endpoint")).servletPath("/api/v1")));
+            for (String alias : ALIASES) {
+                MockHttpServletResponse response = perform(mvc, request(method, URI.create(alias)).servletPath("/api/v1"));
+                Snapshot expected = unknownPath;
+                if ("TRACE".equals(method)) {
+                    // HttpServlet.doTrace echoes the request line, so only the path (and length) differ.
+                    String body = unknownPath.body.replace("/api/v1/no-such-endpoint", alias);
+                    Map<String, List<String>> headers = new LinkedHashMap<>(unknownPath.headers);
+                    headers.put("content-length", Collections.singletonList(String.valueOf(body.length())));
+                    expected = new Snapshot(unknownPath.status, headers, body);
+                }
+                assertEquals(method + " " + alias, expected, snapshot(response));
+            }
+            MockHttpServletResponse canonical = perform(mvc, request(method, URI.create("/api/v1/mcp")).servletPath("/api/v1"));
+            assertEquals(method, Collections.<String>emptyList(), corsHeaderNames(canonical));
+            if (!"TRACE".equals(method)) {
+                assertEquals(method, 405, canonical.getStatus());
+                assertEquals(method, "POST", canonical.getHeader("Allow"));
+                assertEquals(method, "", canonical.getContentAsString());
             }
         }
     }

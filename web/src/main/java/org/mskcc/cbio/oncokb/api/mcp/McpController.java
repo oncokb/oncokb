@@ -198,6 +198,21 @@ public class McpController {
     }
 
     /**
+     * Every other method (PROPFIND, MKCOL, made-up extension methods), which FrameworkServlet
+     * dispatches straight to handler matching. Without a mapping that has no method restriction,
+     * Spring would answer them itself with a 405 whose {@code Allow} lists the methods above, before
+     * the path guard runs, including on aliases that bypass McpOriginFilter. This sends them through
+     * the same guarded handler: 404 on an alias, 405 {@code Allow: POST} on the canonical path.
+     * The explicit mappings above still win for their methods (Spring ranks any explicit method set
+     * above none), and stay explicit because Spring 4.3 never matches OPTIONS to an unrestricted
+     * mapping.
+     */
+    @RequestMapping(value = "/mcp")
+    public ResponseEntity<Void> unsupportedOtherMethod(HttpServletRequest httpRequest) {
+        return unsupported(httpRequest);
+    }
+
+    /**
      * Every MCP handler answers only the exact path McpOriginFilter guards. Spring also routes aliases
      * here (trailing slash {@code /mcp/}, suffix {@code /mcp.json}, path parameters
      * {@code /mcp;jsessionid=x}, percent-encoded {@code /%6Dcp}); those get an empty 404, like an
