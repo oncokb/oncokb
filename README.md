@@ -63,6 +63,38 @@ cp core/src/main/resources/properties-EXAMPLE/log4j.properties core/src/main/res
 
 The WAR file is under `/web/target/`
 
+### MCP endpoint
+
+The enterprise build contains a [Model Context Protocol](https://modelcontextprotocol.io) endpoint at `POST /api/v1/mcp`
+(protocol version `2025-11-25`, Streamable HTTP, one JSON response per request, no SSE or sessions). It is **off by default**:
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `mcp.enabled` | `false` | Set to `true` to register the endpoint. Only enable it on the gateway-fronted deployment; authentication, rate limiting and usage counting are done by the gateway. |
+| `mcp.allowed_origins` | _(empty)_ | Comma-separated browser origins allowed to call the endpoint, each exactly a concrete `http(s)://host[:port]` (no trailing slash or path, port 1-65535); `*`, other wildcards and malformed entries fail startup. Requests without an `Origin` header are allowed; any other `Origin`, repeated `Origin` headers or a comma-joined value get 403. |
+| `mcp.max_request_bytes` | `65536` | Largest accepted request body; larger requests get 413. |
+
+Properties can be set in `config.properties` or as JVM system properties (e.g. `-Dmcp.enabled=true`).
+The `public-api` build never includes the MCP endpoint, regardless of these properties.
+
+Clients can discover guide resources through `resources/list` and read them with `resources/read`:
+`oncokb://guides/index`, `oncokb://guides/overview`, `oncokb://guides/evidence-levels`,
+`oncokb://guides/tumor-types` and `oncokb://guides/pitfalls` (all `text/markdown`, loaded from the
+classpath). The `initialize` result's `instructions` point at the overview guide. The endpoint also
+advertises the `prompts` capability: `prompts/list` offers `oncokb_overview` and
+`annotate_alteration`, and `prompts/get` returns their text templates.
+
+Run the MCP tests without a database using:
+
+```sh
+mvn -B -pl web -am -Dtest='Mcp*Test' -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+The `-Dsurefire.failIfNoSpecifiedTests=false` flag applies across the reactor: it lets the
+upstream `core` module skip when the filter matches nothing there, but it would also let `web`
+pass if the filter matched zero MCP tests. Check the reported test counts rather than relying on
+exit status alone; the flag does not weaken the MCP tests that do run.
+
 ## Run locally on VSCode
 
 1. Download VSCode extension `Community Server Connector`
