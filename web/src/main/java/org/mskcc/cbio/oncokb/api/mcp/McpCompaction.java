@@ -40,7 +40,8 @@ final class McpCompaction {
     };
     // Top-level scalar annotation fields kept as they are, in output order.
     private static final String[] SCALAR_FIELDS = {
-        "geneExist", "variantExist", "alleleExist", "VUS", "hotspot", "exon",
+        // The REST body spells the VUS flag "vus" (Jackson's name for getVUS()); "VUS" is accepted too.
+        "geneExist", "variantExist", "alleleExist", "vus", "VUS", "hotspot", "exon",
         "oncogenic", "pathogenic", "penetrance",
     };
     private static final String[] LEVEL_FIELDS = {

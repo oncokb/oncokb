@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.junit.Assume;
 import org.junit.Test;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -41,7 +43,7 @@ public class McpCompactionTest {
         assertEquals("Oncogenic", compact.get("oncogenic").asText());
         assertEquals("Gain-of-function", compact.get("mutationEffect").asText());
         assertTrue(compact.get("hotspot").asBoolean());
-        assertFalse(compact.get("VUS").asBoolean());
+        assertFalse(compact.get("vus").asBoolean());
         assertEquals("LEVEL_1", compact.get("highestSensitiveLevel").asText());
         assertEquals("LEVEL_R1", compact.get("highestResistanceLevel").asText());
         assertEquals("LEVEL_Dx2", compact.get("highestDiagnosticImplicationLevel").asText());
@@ -151,6 +153,35 @@ public class McpCompactionTest {
         assertEquals(50, McpCompaction.boundedTreatmentLimit(50));
         expectToolError(() -> McpCompaction.boundedTreatmentLimit(51), "treatmentLimit");
         expectToolError(() -> McpCompaction.boundedTreatmentLimit(-1), "treatmentLimit");
+    }
+
+    @Test
+    public void realBrafV600eRestBodyCompactsAndFitsTheCap() throws Exception {
+        File fixture = new File("../api_test/golang/expected_responses/protein_change/BRAF_V600E.json");
+        Assume.assumeTrue("api_test fixture not found from " + new File(".").getAbsolutePath(), fixture.isFile());
+        JsonNode rest = mapper.readTree(fixture);
+        int restBytes = mapper.writeValueAsBytes(rest).length;
+
+        ObjectNode compact = McpProvenance.apply(McpCompaction.compactAnnotation(rest, McpCompaction.DEFAULT_TREATMENT_LIMIT), null);
+        int compactBytes = mapper.writeValueAsBytes(compact).length;
+        System.out.println("BRAF V600E REST body " + restBytes + " bytes, compact MCP result " + compactBytes + " bytes");
+        assertTrue(compactBytes + " vs " + restBytes, compactBytes * 5 < restBytes);
+        assertEquals(rest.get("treatments").size(), compact.get("treatmentsTotal").asInt());
+        assertEquals(McpCompaction.DEFAULT_TREATMENT_LIMIT, compact.get("treatments").size());
+        assertEquals("LEVEL_1", compact.at("/treatments/0/level").asText());
+        assertFalse(compact.at("/treatments/0/drugs").asText().isEmpty());
+        assertFalse(compact.at("/treatments/0/cancerType").asText().isEmpty());
+        assertEquals(rest.get("vus"), compact.get("vus"));
+        assertEquals(rest.get("hotspot"), compact.get("hotspot"));
+        assertEquals(rest.at("/mutationEffect/knownEffect").asText(), compact.get("mutationEffect").asText());
+
+        ObjectNode full = McpProvenance.apply(McpCompaction.fullAnnotation(rest), null);
+        ObjectNode capped = McpResultCap.apply(mapper, full.deepCopy(), McpSettings.DEFAULT_MAX_RESULT_BYTES);
+        assertTrue(mapper.writeValueAsBytes(capped).length <= McpSettings.DEFAULT_MAX_RESULT_BYTES);
+        if (mapper.writeValueAsBytes(full).length > McpSettings.DEFAULT_MAX_RESULT_BYTES) {
+            assertTrue(capped.at("/truncation/truncated").asBoolean());
+            System.out.println("BRAF V600E detail=full cut: " + capped.at("/truncation/cuts"));
+        }
     }
 
     // ---- gene list paging and filtering ----
@@ -360,7 +391,7 @@ public class McpCompactionTest {
         body.putObject("mutationEffect").put("knownEffect", "Gain-of-function").put("description", "long text").putObject("citations");
         body.put("highestSensitiveLevel", "LEVEL_1").put("highestResistanceLevel", "LEVEL_R1")
             .put("highestDiagnosticImplicationLevel", "LEVEL_Dx2").put("highestPrognosticImplicationLevel", "LEVEL_Px1")
-            .put("highestFdaLevel", "LEVEL_Fda2").put("VUS", false).put("hotspot", true);
+            .put("highestFdaLevel", "LEVEL_Fda2").put("vus", false).put("hotspot", true);
         body.put("geneSummary", "BRAF is a kinase.").put("variantSummary", "The BRAF V600E mutation is known to be oncogenic.").put("tumorTypeSummary", "");
         body.putArray("diagnosticImplications").addObject().put("levelOfEvidence", "LEVEL_Dx2");
         body.putArray("prognosticImplications");
