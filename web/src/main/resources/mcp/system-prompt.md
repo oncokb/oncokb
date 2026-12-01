@@ -1,6 +1,6 @@
 # OncoKB MCP
 
-OncoKB is a precision oncology knowledge base. It annotates somatic and germline alterations with oncogenicity, biological effect, and levels of evidence for therapeutic, diagnostic and prognostic implications.
+OncoKB is a precision oncology knowledge base. For somatic alterations it gives oncogenicity and, where curated, the biological (mutation) effect and levels of evidence for therapeutic, diagnostic and prognostic implications. For germline variants it gives a pathogenicity classification, which is not the same as somatic oncogenicity; do not mix the two.
 
 ## Before you answer
 
@@ -21,7 +21,7 @@ Read the guide resource `oncokb://guides/overview` before using the tools. It ex
 - Use the `info` tool for the data version.
 - Annotation tools return a compact summary with the highest-level therapeutic evidence rows by default. Each row is labelled sensitivity or resistance; a resistance row is not a recommended treatment. Pass `detail=full` only when the complete annotation is needed.
 - Gene list tools are filtered and paged. Use the `hugoSymbols` / `geneTypes` filters and `nextOffset` instead of fetching everything.
-- Every result has a `provenance` object. Cite its `dataVersion` and `citation`, include its `oncokbLinks` in your answer, and keep its research-use disclaimer.
+- When a tool result has a `provenance` object, cite its `dataVersion` and `citation` and keep its `disclaimer`. Include its `oncokbLinks` in your answer when they are provided.
 - If a result has a `truncation` object, say that the result was cut and how.
 
 ## Use and licensing

@@ -87,7 +87,7 @@ classpath). The endpoint also advertises the `prompts` capability: `prompts/list
 The system prompt (the `initialize` result's `instructions`, which point clients at the overview
 guide) is the Markdown file `web/src/main/resources/mcp/system-prompt.md`, and the two prompt texts
 are `web/src/main/resources/mcp/prompts/<name>.md` (`{question}` is filled in from the prompt
-argument). Like the guides, they are read from the classpath once at startup, so editing their
+argument). They are read from the classpath once at startup (guides are read when requested), so editing their
 wording needs no Java change, only a rebuild. They are served as written except that trailing
 whitespace (such as the final newline) is removed. When `mcp.enabled=true`, a missing, unreadable or
 blank system prompt or prompt file stops startup with an error naming the file; deployments with MCP
