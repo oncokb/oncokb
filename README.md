@@ -81,9 +81,18 @@ The `public-api` build never includes the MCP endpoint, regardless of these prop
 Clients can discover guide resources through `resources/list` and read them with `resources/read`:
 `oncokb://guides/index`, `oncokb://guides/overview`, `oncokb://guides/evidence-levels`,
 `oncokb://guides/tumor-types` and `oncokb://guides/pitfalls` (all `text/markdown`, loaded from the
-classpath). The `initialize` result's `instructions` point at the overview guide. The endpoint also
-advertises the `prompts` capability: `prompts/list` offers `oncokb_overview` and
-`annotate_alteration`, and `prompts/get` returns their text templates.
+classpath). The endpoint also advertises the `prompts` capability: `prompts/list` offers
+`oncokb_overview` and `annotate_alteration`, and `prompts/get` returns their text templates.
+
+The system prompt (the `initialize` result's `instructions`, which point clients at the overview
+guide) is the Markdown file `web/src/main/resources/mcp/system-prompt.md`, and the two prompt texts
+are `web/src/main/resources/mcp/prompts/<name>.md` (`{question}` is filled in from the prompt
+argument). Like the guides, they are read from the classpath once at startup, so editing their
+wording needs no Java change, only a rebuild. They are served as written except that trailing
+whitespace (such as the final newline) is removed. When `mcp.enabled=true`, a missing, unreadable or
+blank system prompt or prompt file stops startup with an error naming the file; deployments with MCP
+disabled, and the `public-api` build, never read them. Keep the licensing paragraph identical in all
+three files; `McpSystemPromptTest` checks it.
 
 Tool output is shaped in the MCP layer only (REST responses are unchanged): annotation tools return a compact summary
 with the highest-level therapeutic evidence rows, each labelled `sensitivity` or `resistance` (`treatmentLimit`, default 5), unless `detail: "full"` is passed; the cancer gene list and

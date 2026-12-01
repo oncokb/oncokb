@@ -51,7 +51,9 @@ import java.util.regex.Pattern;
  * counting are the gateway's job (oncokb-public), not this server's.
  * <p>
  * Tools come from {@link McpToolRegistry} and resources from {@link McpResourceRegistry}. Both call
- * the same services as the REST controllers, so results match the REST API.
+ * the same services as the REST controllers, so results match the REST API. The {@code initialize}
+ * result's {@code instructions} are the classpath file {@value McpMarkdown#SYSTEM_PROMPT}, and the
+ * prompt texts come from {@value McpMarkdown#PROMPT_PATH} (see {@link McpMarkdown}).
  */
 @Controller
 @Conditional(McpEnabledCondition.class)
@@ -66,18 +68,6 @@ public class McpController {
     private static final Pattern VERSION_FORMAT = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
     private static final Logger LOG = LoggerFactory.getLogger(McpController.class);
-    private static final String INSTRUCTIONS = "OncoKB is a precision oncology knowledge base. "
-        + "Read the guide resource oncokb://guides/overview before using the tools; it explains which tool to use for a question, "
-        + "somatic vs germline annotation, copy number and structural variants, and why tumor type matters. "
-        + "Call tools/list for the current tools; use the levels* tools and oncokb://guides/evidence-levels to interpret levels, "
-        + "and pass a tumor type when the question is about a specific indication. "
-        + "Annotation tools return a compact summary with the highest-level therapeutic evidence rows by default (each row is labelled sensitivity or resistance); pass detail=full only when the complete annotation is needed. "
-        + "Gene list tools are filtered and paged; use hugoSymbols/geneTypes filters and nextOffset instead of fetching everything. "
-        + "Answer only from what OncoKB returns. Every result has a provenance object: cite its dataVersion and citation, include its oncokbLinks (oncokb.org gene, alteration, and cancer type pages) in your answer, and keep its research-use disclaimer. "
-        + "If a result has a truncation object, say that the result was cut and how. "
-        + "OncoKB content available through this MCP endpoint is for research use; clinical use of the data requires "
-        + "an applicable OncoKB license. Do not redistribute OncoKB content. Governing terms: https://www.oncokb.org/terms; "
-        + "licensing FAQ: https://faq.oncokb.org/licensing.";
 
     // Built the same way as Spring MVC's Jackson converter, so tool output matches REST responses.
     private final ObjectMapper mapper = Jackson2ObjectMapperBuilder.json().build();
@@ -85,6 +75,11 @@ public class McpController {
     private int maxRequestBytes = McpSettings.maxRequestBytes();
 
     private int maxResultBytes = McpSettings.maxResultBytes();
+
+    // Loaded once when the bean is created (only when mcp.enabled=true); a missing or blank file stops startup.
+    private final String instructions = McpMarkdown.require(McpMarkdown.SYSTEM_PROMPT, "system prompt");
+
+    private final McpPromptRegistry promptRegistry = McpPromptRegistry.load();
 
     @Autowired
     McpToolRegistry toolRegistry;
@@ -320,7 +315,7 @@ public class McpController {
         serverInfo.put("title", "OncoKB");
         serverInfo.put("version", Constants.PUBLIC_API_VERSION);
 
-        result.put("instructions", INSTRUCTIONS);
+        result.put("instructions", instructions);
         return JsonRpc.result(mapper, id, result);
     }
 
@@ -453,7 +448,7 @@ public class McpController {
     private ObjectNode listPrompts() {
         ObjectNode result = mapper.createObjectNode();
         ArrayNode prompts = result.putArray("prompts");
-        for (McpPromptRegistry.Prompt prompt : McpPromptRegistry.getPrompts()) {
+        for (McpPromptRegistry.Prompt prompt : promptRegistry.getPrompts()) {
             ObjectNode node = prompts.addObject();
             node.put("name", prompt.name);
             node.put("title", prompt.title);
@@ -475,7 +470,7 @@ public class McpController {
             return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Invalid params: name must be a string.");
         }
         String name = nameNode.asText();
-        McpPromptRegistry.Prompt prompt = McpPromptRegistry.getPrompt(name);
+        McpPromptRegistry.Prompt prompt = promptRegistry.getPrompt(name);
         if (prompt == null) {
             return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Unknown prompt: " + name);
         }

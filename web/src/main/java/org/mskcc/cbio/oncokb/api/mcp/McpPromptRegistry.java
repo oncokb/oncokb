@@ -8,17 +8,12 @@ import java.util.Map;
 
 /**
  * Prompt templates for the MCP endpoint. They point at the guide resources rather than repeating
- * tool argument or output details, so the prompts stay valid when tools change.
+ * tool argument or output details, so the prompts stay valid when tools change. Each prompt's text is
+ * the Markdown file {@code mcp/prompts/<name>.md} (trailing whitespace removed), loaded once by
+ * {@link #load()} when the controller is created; {@code {question}} in it is replaced by the
+ * argument of that name.
  */
 final class McpPromptRegistry {
-    private static final String GUIDES = "Read the OncoKB guides with resources/read: "
-        + "oncokb://guides/overview (tool selection), oncokb://guides/evidence-levels, "
-        + "oncokb://guides/tumor-types and oncokb://guides/pitfalls.";
-    private static final String LICENSE = "OncoKB content available through this MCP endpoint is "
-        + "for research use; clinical use of the data requires an applicable OncoKB license. "
-        + "Do not redistribute OncoKB content. Governing terms: https://www.oncokb.org/terms; "
-        + "licensing FAQ: https://faq.oncokb.org/licensing.";
-
     static final class Argument {
         final String name;
         final String description;
@@ -60,34 +55,43 @@ final class McpPromptRegistry {
         }
     }
 
-    private static final List<Prompt> PROMPTS = Collections.unmodifiableList(Arrays.asList(
-        new Prompt("oncokb_overview", "OncoKB overview",
-            "Orient a client to the OncoKB tools and guides before annotating a variant.",
-            Collections.<Argument>emptyList(),
-            GUIDES + "\nCall tools/list for the current tools, then use only tools whose purpose "
-                + "matches the question. Answer only from OncoKB results, name the data version, "
-                + "and observe these limits: " + LICENSE),
-        new Prompt("annotate_alteration", "Annotate an alteration",
-            "Ask OncoKB about a somatic or germline alteration in a tumor type.",
-            Collections.singletonList(new Argument("question", "The variant question to answer with OncoKB.", true)),
-            GUIDES + "\nQuestion: {question}\nCall tools/list and choose the tool whose purpose matches: "
-                + "somatic or germline, protein change, genomic change, HGVS, copy number or structural variant. "
-                + "Pass a tumor type when the question names an indication; therapeutic levels depend on it. "
-                + "Answer only from OncoKB results, name the data version, and observe these limits: " + LICENSE)
-    ));
+    private final List<Prompt> prompts;
 
-    private McpPromptRegistry() {
+    private McpPromptRegistry(List<Prompt> prompts) {
+        this.prompts = prompts;
     }
 
-    static Collection<Prompt> getPrompts() {
-        return PROMPTS;
+    /**
+     * Builds the prompts, reading each one's text from the classpath.
+     *
+     * @throws IllegalStateException if a prompt file is missing, unreadable or blank
+     */
+    static McpPromptRegistry load() {
+        return new McpPromptRegistry(Collections.unmodifiableList(Arrays.asList(
+            new Prompt("oncokb_overview", "OncoKB overview",
+                "Orient a client to the OncoKB tools and guides before annotating a variant.",
+                Collections.<Argument>emptyList(),
+                template("oncokb_overview")),
+            new Prompt("annotate_alteration", "Annotate an alteration",
+                "Ask OncoKB about a somatic or germline alteration in a tumor type.",
+                Collections.singletonList(new Argument("question", "The variant question to answer with OncoKB.", true)),
+                template("annotate_alteration"))
+        )));
     }
 
-    static Prompt getPrompt(String name) {
+    static String template(String name) {
+        return McpMarkdown.require(McpMarkdown.PROMPT_PATH + name + ".md", "prompt " + name);
+    }
+
+    Collection<Prompt> getPrompts() {
+        return prompts;
+    }
+
+    Prompt getPrompt(String name) {
         if (name == null) {
             return null;
         }
-        for (Prompt prompt : PROMPTS) {
+        for (Prompt prompt : prompts) {
             if (prompt.name.equals(name)) {
                 return prompt;
             }

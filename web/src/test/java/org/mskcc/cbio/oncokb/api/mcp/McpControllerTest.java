@@ -64,6 +64,7 @@ public class McpControllerTest {
         assertFalse(result.at("/capabilities/tools/listChanged").asBoolean());
         assertTrue(result.at("/capabilities/resources").isObject());
         assertEquals("oncokb", result.at("/serverInfo/name").asText());
+        assertEquals(McpMarkdown.require(McpMarkdown.SYSTEM_PROMPT, "system prompt"), result.get("instructions").asText());
         assertTrue(result.get("instructions").asText().contains("OncoKB"));
     }
 
