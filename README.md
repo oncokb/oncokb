@@ -73,6 +73,7 @@ The enterprise build contains a [Model Context Protocol](https://modelcontextpro
 | `mcp.enabled` | `false` | Set to `true` to register the endpoint. Only enable it on the gateway-fronted deployment; authentication, rate limiting and usage counting are done by the gateway. |
 | `mcp.allowed_origins` | _(empty)_ | Comma-separated browser origins allowed to call the endpoint, each exactly a concrete `http(s)://host[:port]` (no trailing slash or path, port 1-65535); `*`, other wildcards and malformed entries fail startup. Requests without an `Origin` header are allowed; any other `Origin`, repeated `Origin` headers or a comma-joined value get 403. |
 | `mcp.max_request_bytes` | `65536` | Largest accepted request body; larger requests get 413. |
+| `mcp.max_result_bytes` | `32768` | Largest serialized tool result, error results included; values below `4096` stop startup. Larger results are cut deterministically (trailing array elements, then long strings) and carry a `truncation` object listing every cut; counts, `hasMore` and `nextOffset` are recomputed from what is left, so nothing is dropped silently. |
 
 Properties can be set in `config.properties` or as JVM system properties (e.g. `-Dmcp.enabled=true`).
 The `public-api` build never includes the MCP endpoint, regardless of these properties.
@@ -83,6 +84,12 @@ Clients can discover guide resources through `resources/list` and read them with
 classpath). The `initialize` result's `instructions` point at the overview guide. The endpoint also
 advertises the `prompts` capability: `prompts/list` offers `oncokb_overview` and
 `annotate_alteration`, and `prompts/get` returns their text templates.
+
+Tool output is shaped in the MCP layer only (REST responses are unchanged): annotation tools return a compact summary
+with the highest-level therapeutic evidence rows, each labelled `sensitivity` or `resistance` (`treatmentLimit`, default 5), unless `detail: "full"` is passed; the cancer gene list and
+curated gene tools are filtered (`hugoSymbols`, `geneTypes`) and paged (`limit` default 50, max 500; `offset`), with
+curated gene evidence opt-in; and every result carries a `provenance` object (data version, oncokb.org links, citation,
+research-use disclaimer).
 
 Run the MCP tests without a database using:
 

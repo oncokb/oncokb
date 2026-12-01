@@ -26,6 +26,10 @@ import java.util.Set;
  *     Default: none.</li>
  *     <li>{@value #MAX_REQUEST_BYTES}: largest accepted request body. Default
  *     {@value #DEFAULT_MAX_REQUEST_BYTES}.</li>
+ *     <li>{@value #MAX_RESULT_BYTES}: largest serialized tool result, error results included.
+ *     Larger results are cut down and say so (see {@link McpResultCap}). Default
+ *     {@value #DEFAULT_MAX_RESULT_BYTES}; values below {@link #MIN_RESULT_BYTES} (4096) stop
+ *     startup.</li>
  * </ul>
  */
 public final class McpSettings {
@@ -33,6 +37,10 @@ public final class McpSettings {
     public static final String ALLOWED_ORIGINS = "mcp.allowed_origins";
     public static final String MAX_REQUEST_BYTES = "mcp.max_request_bytes";
     static final int DEFAULT_MAX_REQUEST_BYTES = 64 * 1024;
+    public static final String MAX_RESULT_BYTES = "mcp.max_result_bytes";
+    static final int DEFAULT_MAX_RESULT_BYTES = 32 * 1024;
+    /** Smallest accepted result cap: room for the capped payload's fallback plus the text content. */
+    static final int MIN_RESULT_BYTES = McpResultCap.MIN_PAYLOAD_BYTES + McpToolResult.TEXT_RESERVE_BYTES;
 
     private McpSettings() {
     }
@@ -46,15 +54,46 @@ public final class McpSettings {
     }
 
     public static int maxRequestBytes() {
-        String value = StringUtils.trimToNull(PropertiesUtils.getProperties(MAX_REQUEST_BYTES));
+        return positiveInt(MAX_REQUEST_BYTES, DEFAULT_MAX_REQUEST_BYTES);
+    }
+
+    /**
+     * The configured result cap. A value below {@link #MIN_RESULT_BYTES}, where the cap could not
+     * be honoured, is a configuration error and stops startup.
+     */
+    public static int maxResultBytes() {
+        // Validated as written: unlike the request limit, a zero, negative or non-numeric value is
+        // rejected rather than replaced by the default. Only an unset or blank property uses the default.
+        String value = StringUtils.trimToNull(PropertiesUtils.getProperties(MAX_RESULT_BYTES));
         if (value == null) {
-            return DEFAULT_MAX_REQUEST_BYTES;
+            return DEFAULT_MAX_RESULT_BYTES;
+        }
+        int parsed;
+        try {
+            parsed = Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(MAX_RESULT_BYTES + " must be an integer of at least " + MIN_RESULT_BYTES + " bytes, got '" + value + "'");
+        }
+        return checkMaxResultBytes(parsed);
+    }
+
+    static int checkMaxResultBytes(int value) {
+        if (value < MIN_RESULT_BYTES) {
+            throw new IllegalArgumentException(MAX_RESULT_BYTES + " must be at least " + MIN_RESULT_BYTES + " bytes, got " + value);
+        }
+        return value;
+    }
+
+    private static int positiveInt(String property, int defaultValue) {
+        String value = StringUtils.trimToNull(PropertiesUtils.getProperties(property));
+        if (value == null) {
+            return defaultValue;
         }
         try {
             int parsed = Integer.parseInt(value);
-            return parsed > 0 ? parsed : DEFAULT_MAX_REQUEST_BYTES;
+            return parsed > 0 ? parsed : defaultValue;
         } catch (NumberFormatException e) {
-            return DEFAULT_MAX_REQUEST_BYTES;
+            return defaultValue;
         }
     }
 

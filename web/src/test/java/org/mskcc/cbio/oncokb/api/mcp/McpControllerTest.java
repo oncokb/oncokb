@@ -370,7 +370,7 @@ public class McpControllerTest {
     @Test
     public void toolsListAdvertisesToolsAsReadOnly() throws Exception {
         JsonNode tools = rpcOk(request(1, "tools/list", null)).at("/result/tools");
-        assertEquals(5, tools.size());
+        assertEquals(7, tools.size());
         JsonNode first = tools.get(0);
         assertEquals("annotate_stub", first.get("name").asText());
         assertEquals("object", first.at("/inputSchema/type").asText());
@@ -391,21 +391,117 @@ public class McpControllerTest {
         String text = content.get(0).get("text").asText();
         assertEquals("text", content.get(0).get("type").asText());
         assertTrue(text, text.startsWith("BRAF V600E in Melanoma: oncogenic Oncogenic; highest sensitive level LEVEL_1;"));
-        assertTrue(text, text.contains("2 treatments"));
+        assertTrue(text, text.contains("2 therapeutic evidence rows"));
         assertTrue(text, text.contains("structuredContent"));
         // The payload is not duplicated into the text content.
         assertFalse(text, text.contains("{"));
         assertFalse(text, text.contains("dabrafenib"));
         assertTrue(text.length() < mapper.writeValueAsString(structured).length());
+        assertTrue(text, text.endsWith("For research use only, not for clinical decision-making."));
     }
 
     @Test
-    public void toolsCallSendsNonObjectPayloadOnceAsText() throws Exception {
+    public void everyToolResultCarriesProvenance() throws Exception {
+        for (String params : Arrays.asList("{\"name\":\"annotate_stub\",\"arguments\":{\"hugoSymbol\":\"BRAF\"}}", "{\"name\":\"list_stub\"}", "{\"name\":\"empty_stub\"}")) {
+            JsonNode result = rpcOk(request(1, "tools/call", params)).get("result");
+            JsonNode provenance = result.at("/structuredContent/provenance");
+            assertEquals(params, "v-stub", provenance.get("dataVersion").asText());
+            assertEquals(params, McpProvenance.CITATION, provenance.get("citation").asText());
+            assertEquals(params, "For research use only, not for clinical decision-making.", provenance.get("disclaimer").asText());
+        }
+    }
+
+    @Test
+    public void toolsCallWrapsNonObjectPayloadOnceAsStructuredContent() throws Exception {
         JsonNode result = rpcOk(request(1, "tools/call", "{\"name\":\"list_stub\"}")).get("result");
         assertFalse(result.get("isError").asBoolean());
-        assertNull(result.get("structuredContent"));
+        assertEquals("[\"a\",\"b\"]", result.at("/structuredContent/result").toString());
         assertEquals(1, result.get("content").size());
-        assertEquals("[\"a\",\"b\"]", result.at("/content/0/text").asText());
+        assertFalse(result.at("/content/0/text").asText().contains("[\"a\""));
+    }
+
+    @Test
+    public void oversizedToolResultIsCutAndSaysSo() throws Exception {
+        controller.setMaxResultBytes(4096);
+        MockHttpServletResponse response = perform(mcpPost(request(1, "tools/call", "{\"name\":\"big_stub\"}")));
+        JsonNode result = json(response).get("result");
+        assertFalse(result.get("isError").asBoolean());
+        assertTrue("the whole tool result fits the cap", mapper.writeValueAsBytes(result).length <= 4096);
+        JsonNode structured = result.get("structuredContent");
+        assertTrue(structured.at("/truncation/truncated").asBoolean());
+        assertEquals(1000, structured.at("/truncation/cuts/~1items/originalCount").asInt());
+        assertEquals(structured.get("items").size(), structured.at("/truncation/cuts/~1items/returnedCount").asInt());
+        assertEquals("v-stub", structured.at("/provenance/dataVersion").asText());
+        assertTrue(result.at("/content/0/text").asText().contains("cut to fit the size limit"));
+
+        controller.setMaxResultBytes(1024 * 1024);
+        structured = rpcOk(request(1, "tools/call", "{\"name\":\"big_stub\"}")).at("/result/structuredContent");
+        assertTrue(structured.get("truncation") == null);
+        assertEquals(1000, structured.get("items").size());
+    }
+
+    @Test
+    public void toolErrorResultsCarryProvenanceAndFitTheCap() throws Exception {
+        controller.setMaxResultBytes(McpSettings.MIN_RESULT_BYTES);
+        MockHttpServletResponse response = perform(mcpPost(request(1, "tools/call", "{\"name\":\"huge_error_stub\"}")));
+        JsonNode result = json(response).get("result");
+        assertTrue(result.get("isError").asBoolean());
+        assertTrue(mapper.writeValueAsBytes(result).length <= McpSettings.MIN_RESULT_BYTES);
+        String text = result.at("/content/0/text").asText();
+        assertTrue(text.startsWith("Gene not found: "));
+        assertTrue(text.length() < 1000);
+        assertEquals("invalid_request", result.at("/structuredContent/error/kind").asText());
+        assertEquals("v-stub", result.at("/structuredContent/provenance/dataVersion").asText());
+        assertEquals(McpProvenance.DISCLAIMER, result.at("/structuredContent/provenance/disclaimer").asText());
+        assertFalse("the message is not sent twice", result.get("structuredContent").toString().contains("Gene not found"));
+
+        result = rpcOk(request(1, "tools/call", "{\"name\":\"boom_stub\"}")).get("result");
+        assertEquals("internal", result.at("/structuredContent/error/kind").asText());
+        assertEquals("v-stub", result.at("/structuredContent/provenance/dataVersion").asText());
+    }
+
+    @Test
+    public void echoedArgumentValuesAreBoundedAndEscaped() throws Exception {
+        String longName = "evil\\n" + repeat('x', 1000);
+        JsonNode result = rpcOk(request(1, "tools/call", "{\"name\":\"annotate_stub\",\"arguments\":{\"hugoSymbol\":\"BRAF\",\"" + longName + "\":1}}")).get("result");
+        assertTrue(result.get("isError").asBoolean());
+        String text = result.at("/content/0/text").asText();
+        assertTrue(text, text.startsWith("Unknown argument 'evil?x"));
+        assertFalse(text.contains("\n"));
+        assertFalse(text.contains(repeat('x', 100)));
+
+        result = rpcOk(request(1, "tools/call", "{\"name\":\"" + repeat('t', 1000) + "\",\"arguments\":{}}"));
+        assertEquals("JSON-RPC envelope errors stay protocol errors", -32602, result.at("/error/code").asInt());
+        assertTrue(result.at("/error/message").asText().length() < 100);
+    }
+
+    @Test
+    public void resultCapBelowTheMinimumIsRejected() {
+        try {
+            controller.setMaxResultBytes(McpSettings.MIN_RESULT_BYTES - 1);
+            fail("expected the cap to be rejected");
+        } catch (IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("mcp.max_result_bytes"));
+        }
+        String previous = System.getProperty(McpSettings.MAX_RESULT_BYTES);
+        try {
+            // Zero and negative values are rejected too, not replaced by the default.
+            for (String invalid : Arrays.asList("100", "0", "-1", String.valueOf(McpSettings.MIN_RESULT_BYTES - 1), "lots")) {
+                System.setProperty(McpSettings.MAX_RESULT_BYTES, invalid);
+                try {
+                    McpSettings.maxResultBytes();
+                    fail("expected startup to stop on mcp.max_result_bytes=" + invalid);
+                } catch (IllegalArgumentException e) {
+                    assertTrue(e.getMessage(), e.getMessage().contains(String.valueOf(McpSettings.MIN_RESULT_BYTES)));
+                }
+            }
+            System.setProperty(McpSettings.MAX_RESULT_BYTES, String.valueOf(McpSettings.MIN_RESULT_BYTES));
+            assertEquals(McpSettings.MIN_RESULT_BYTES, McpSettings.maxResultBytes());
+            System.clearProperty(McpSettings.MAX_RESULT_BYTES);
+            assertEquals(McpSettings.DEFAULT_MAX_RESULT_BYTES, McpSettings.maxResultBytes());
+        } finally {
+            restoreProperty(McpSettings.MAX_RESULT_BYTES, previous);
+        }
     }
 
     @Test
@@ -794,6 +890,21 @@ public class McpControllerTest {
                 throw new IllegalStateException("secret internal detail");
             });
             add("empty_stub", McpSchema.object(), args -> Collections.emptyMap());
+            add("huge_error_stub", McpSchema.object(), args -> {
+                throw new ApiHttpErrorException("Gene not found: " + repeat('g', 20000), HttpStatus.BAD_REQUEST);
+            });
+            add("big_stub", McpSchema.object(), args -> {
+                java.util.List<String> items = new java.util.ArrayList<>();
+                for (int i = 0; i < 1000; i++) {
+                    items.add("item " + i);
+                }
+                return Collections.singletonMap("items", items);
+            });
+        }
+
+        @Override
+        String currentDataVersion() {
+            return "v-stub";
         }
 
         private void add(String name, McpSchema schema, McpTool.Handler handler) {
