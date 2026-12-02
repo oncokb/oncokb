@@ -70,6 +70,37 @@ public class McpGatewaySecretTest {
         assertFalse(recorded.seenHeaderValues);
     }
 
+    /**
+     * The int and date accessors must not reach the original header either: the servlet API's
+     * "absent" (-1), never a parse of the value (whose failure could quote it in an exception).
+     */
+    @Test
+    public void hiddenHeaderIsAbsentFromIntAndDateAccessorsInAnyCase() throws Exception {
+        for (String name : Arrays.asList(HEADER, "x-oncokb-gateway-token", "X-ONCOKB-GATEWAY-TOKEN", "x-OnCoKb-GaTeWaY-tOkEn")) {
+            MockHttpServletRequest request = mcpRequest("POST", null);
+            request.addHeader(name, SECRET);
+            request.addHeader("X-Number", "42");
+            final Object[] seen = new Object[4];
+            filter().doFilter(request, new MockHttpServletResponse(), (req, res) -> {
+                HttpServletRequest http = (HttpServletRequest) req;
+                for (int i = 0; i < 2; i++) {
+                    String lookup = i == 0 ? name : name.toUpperCase();
+                    seen[i] = http.getIntHeader(lookup);
+                    seen[i + 2] = http.getDateHeader(lookup.toLowerCase());
+                }
+                assertEquals(42, http.getIntHeader("x-number"));
+            });
+            assertEquals(name, Arrays.<Object>asList(-1, -1, -1L, -1L), Arrays.asList(seen));
+        }
+        // Directly, with a value that would parse: still hidden.
+        MockHttpServletRequest numeric = new MockHttpServletRequest("POST", "/api/v1/mcp");
+        numeric.addHeader("x-oncokb-gateway-token", "12345");
+        McpOriginFilter.WithoutHeaders view = new McpOriginFilter.WithoutHeaders(numeric, HEADER);
+        assertEquals(-1, view.getIntHeader("X-OncoKB-Gateway-Token"));
+        assertEquals(-1L, view.getDateHeader("X-ONCOKB-GATEWAY-TOKEN"));
+        assertNull(view.getHeader("x-oncokb-gateway-token"));
+    }
+
     @Test
     public void correctTokenWithAllowedOriginAlsoHidesTheHeader() throws Exception {
         MockHttpServletRequest request = mcpRequest("POST", SECRET);
@@ -178,7 +209,8 @@ public class McpGatewaySecretTest {
         System.setProperty(McpSettings.ENABLED, "true");
         System.clearProperty(McpSettings.ALLOWED_ORIGINS);
         List<String> bad = Arrays.asList(null, "", "   ", "\t\n", "x", "0123456789012345678901234567890",
-            " " + SECRET, SECRET + "\n", SECRET.substring(0, 16) + " " + SECRET.substring(16), SECRET + "é");
+            " " + SECRET, SECRET + "\n", SECRET.substring(0, 16) + " " + SECRET.substring(16), SECRET + "é",
+            SECRET.substring(0, 16) + "," + SECRET.substring(16), SECRET + ",");
         for (String value : bad) {
             if (value == null) {
                 System.clearProperty(McpSettings.GATEWAY_SECRET);

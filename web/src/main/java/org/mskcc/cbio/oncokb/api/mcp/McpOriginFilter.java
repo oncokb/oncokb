@@ -184,7 +184,7 @@ public class McpOriginFilter implements Filter {
         return values;
     }
 
-    static boolean isMcpPath(HttpServletRequest request) {
+    public static boolean isMcpPath(HttpServletRequest request) {
         return MCP_PATH.equals(pathWithinApplication(request));
     }
 
@@ -253,8 +253,12 @@ public class McpOriginFilter implements Filter {
         }
     }
 
-    /** Hides the named request headers (case-insensitive) from the rest of the chain. */
-    private static final class WithoutHeaders extends HttpServletRequestWrapper {
+    /**
+     * Hides the named request headers (case-insensitive) from every header accessor: string,
+     * enumeration, int and date. Also used to build Sentry's view of the request
+     * ({@link McpSentryRedaction}).
+     */
+    static final class WithoutHeaders extends HttpServletRequestWrapper {
         private final List<String> hidden;
 
         WithoutHeaders(HttpServletRequest request, String... hidden) {
@@ -274,6 +278,17 @@ public class McpOriginFilter implements Filter {
         @Override
         public String getHeader(String name) {
             return isHidden(name) ? null : super.getHeader(name);
+        }
+
+        @Override
+        public int getIntHeader(String name) {
+            // -1 is the servlet API's "header absent"; never parse (or quote in an exception) a hidden value.
+            return isHidden(name) ? -1 : super.getIntHeader(name);
+        }
+
+        @Override
+        public long getDateHeader(String name) {
+            return isHidden(name) ? -1L : super.getDateHeader(name);
         }
 
         @Override

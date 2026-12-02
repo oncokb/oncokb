@@ -33,8 +33,8 @@ import java.util.Set;
  *     <li>{@value #GATEWAY_SECRET}: shared secret the oncokb-public gateway sends in the
  *     {@value #GATEWAY_TOKEN_HEADER} header. Every request to the MCP path must carry it (see
  *     {@link McpOriginFilter}). Required when MCP is enabled: unset, blank, shorter than
- *     {@value #MIN_GATEWAY_SECRET_LENGTH} characters, with leading or trailing whitespace, or with
- *     characters outside visible ASCII stops startup. Never read when MCP is off and never logged.</li>
+ *     {@value #MIN_GATEWAY_SECRET_LENGTH} characters, or containing anything but visible ASCII or a
+ *     comma stops startup. Never read when MCP is off and never logged.</li>
  * </ul>
  */
 public final class McpSettings {
@@ -83,6 +83,11 @@ public final class McpSettings {
             // stripped and non-ASCII bytes are not reliably preserved, so anything else could never match.
             if (c < 0x21 || c > 0x7e) {
                 throw new IllegalStateException(GATEWAY_SECRET + " must contain only visible ASCII characters (no whitespace)");
+            }
+            // An intermediary may join repeated headers with commas; a secret containing one would
+            // make a joined pair of headers ambiguous with a single value.
+            if (c == ',') {
+                throw new IllegalStateException(GATEWAY_SECRET + " must not contain a comma");
             }
         }
         return value;

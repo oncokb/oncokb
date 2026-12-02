@@ -98,7 +98,7 @@ public class McpController {
         McpSettings.gatewaySecret();
     }
 
-        void setMaxRequestBytes(int maxRequestBytes) {
+    void setMaxRequestBytes(int maxRequestBytes) {
         this.maxRequestBytes = maxRequestBytes;
     }
 
