@@ -58,7 +58,8 @@ public class McpCorsFilterChainTest {
         + "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}";
     private static final List<String> ALIASES = Arrays.asList(
         "/api/v1/mcp/", "/api/v1/mcp;jsessionid=x", "/api/v1/mcp.json", "/api/v1/%6Dcp", "/api/v1/mcp/;jsessionid=x");
-    private static final List<String> PROPERTIES = Arrays.asList(McpSettings.ENABLED, McpSettings.ALLOWED_ORIGINS);
+    private static final List<String> PROPERTIES = Arrays.asList(McpSettings.ENABLED, McpSettings.ALLOWED_ORIGINS, McpSettings.GATEWAY_SECRET);
+    private static final String TOKEN = McpSettings.GATEWAY_TOKEN_HEADER;
 
     private final Map<String, String> savedProperties = new LinkedHashMap<>();
 
@@ -69,6 +70,7 @@ public class McpCorsFilterChainTest {
         }
         System.setProperty(McpSettings.ENABLED, "true");
         System.setProperty(McpSettings.ALLOWED_ORIGINS, ALLOWED_ORIGIN);
+        System.setProperty(McpSettings.GATEWAY_SECRET, McpTestSecrets.GATEWAY_SECRET);
     }
 
     @After
@@ -140,7 +142,7 @@ public class McpCorsFilterChainTest {
         assertEquals(Collections.<String>emptyList(), corsHeaderNames(denied));
 
         MockHttpServletResponse noOrigin = perform(mvc, options("/api/v1/mcp").servletPath("/api/v1")
-            .header("Access-Control-Request-Method", "POST"));
+            .header(TOKEN, McpTestSecrets.GATEWAY_SECRET).header("Access-Control-Request-Method", "POST"));
         assertEquals(Collections.<String>emptyList(), corsHeaderNames(noOrigin));
     }
 
@@ -154,6 +156,37 @@ public class McpCorsFilterChainTest {
                 request.header("Origin", origin);
             }
             assertEquals(String.valueOf(origin), Collections.<String>emptyList(), corsHeaderNames(perform(mvc, request)));
+        }
+    }
+
+    // ---- gateway secret through the real chain ----
+
+    /**
+     * Without the right gateway token, every method on the canonical path (preflights included)
+     * gets the same 403 JSON-RPC body from McpOriginFilter, before Tomcat's CorsFilter or any MCP
+     * code runs, so it carries no CORS header at all.
+     */
+    @Test
+    public void missingOrWrongGatewayTokenIs403WithoutCorsOnEveryMethod() throws Exception {
+        MockMvc mvc = chain(ENTERPRISE_XML);
+        for (String method : Arrays.asList("POST", "GET", "DELETE", "PUT", "OPTIONS", "HEAD", "PROPFIND")) {
+            for (String origin : Arrays.asList(null, ALLOWED_ORIGIN, OTHER_ORIGIN)) {
+                for (String token : Arrays.asList(null, "wrong-token-value-that-is-long-enough-xx", "")) {
+                    String label = method + " Origin=" + origin + " token=" + (token == null ? "missing" : "wrong");
+                    MockHttpServletRequestBuilder builder = request(method, URI.create("/api/v1/mcp")).servletPath("/api/v1")
+                        .contentType(MediaType.APPLICATION_JSON).content(INIT);
+                    if (origin != null) {
+                        builder.header("Origin", origin).header("Access-Control-Request-Method", "POST");
+                    }
+                    if (token != null) {
+                        builder.header(TOKEN, token);
+                    }
+                    MockHttpServletResponse response = perform(mvc, builder);
+                    assertEquals(label, 403, response.getStatus());
+                    assertEquals(label, McpOriginFilter.GATEWAY_FORBIDDEN_BODY, response.getContentAsString());
+                    assertEquals(label, Collections.<String>emptyList(), corsHeaderNames(response));
+                }
+            }
         }
     }
 
@@ -220,7 +253,8 @@ public class McpCorsFilterChainTest {
                 }
                 assertEquals(method + " " + alias, expected, snapshot(response));
             }
-            MockHttpServletResponse canonical = perform(mvc, request(method, URI.create("/api/v1/mcp")).servletPath("/api/v1"));
+            MockHttpServletResponse canonical = perform(mvc, request(method, URI.create("/api/v1/mcp")).servletPath("/api/v1")
+                .header(TOKEN, McpTestSecrets.GATEWAY_SECRET));
             assertEquals(method, Collections.<String>emptyList(), corsHeaderNames(canonical));
             if (!"TRACE".equals(method)) {
                 assertEquals(method, 405, canonical.getStatus());
@@ -332,6 +366,7 @@ public class McpCorsFilterChainTest {
 
     private static MockHttpServletRequestBuilder mcpPost() {
         return post("/api/v1/mcp").servletPath("/api/v1")
+            .header(TOKEN, McpTestSecrets.GATEWAY_SECRET)
             .contentType(MediaType.APPLICATION_JSON)
             .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
             .content(INIT);
@@ -339,6 +374,7 @@ public class McpCorsFilterChainTest {
 
     private static MockHttpServletRequestBuilder preflight(String origin) {
         return options("/api/v1/mcp").servletPath("/api/v1")
+            .header(TOKEN, McpTestSecrets.GATEWAY_SECRET)
             .header("Origin", origin)
             .header("Access-Control-Request-Method", "POST")
             .header("Access-Control-Request-Headers", "Content-Type, MCP-Protocol-Version");

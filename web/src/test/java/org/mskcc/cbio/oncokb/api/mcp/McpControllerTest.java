@@ -49,7 +49,10 @@ public class McpControllerTest {
         controller.resourceRegistry = new StubResourceRegistry();
         controller.setMaxRequestBytes(MAX_BYTES);
         mvc = MockMvcBuilders.standaloneSetup(controller)
-            .addFilters(new McpOriginFilter(true, McpSettings.parseOrigins(ALLOWED_ORIGIN)))
+            .addFilters(new McpOriginFilter(true, McpSettings.parseOrigins(ALLOWED_ORIGIN), McpTestSecrets.GATEWAY_SECRET))
+            // Every request carries the gateway secret, as the gateway sends it; McpGatewaySecretTest covers its absence.
+            .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                .header(McpSettings.GATEWAY_TOKEN_HEADER, McpTestSecrets.GATEWAY_SECRET))
             .build();
     }
 
@@ -651,7 +654,7 @@ public class McpControllerTest {
 
     @Test
     public void defaultPortsAreNormalized() throws Exception {
-        McpOriginFilter filter = new McpOriginFilter(true, McpSettings.parseOrigins("https://a.example:443, http://b.example:8080, http://c.example:1, https://d.example:65535"));
+        McpOriginFilter filter = new McpOriginFilter(true, McpSettings.parseOrigins("https://a.example:443, http://b.example:8080, http://c.example:1, https://d.example:65535"), McpTestSecrets.GATEWAY_SECRET);
         assertTrue(filter.isAllowed("http://c.example:1"));
         assertTrue(filter.isAllowed("https://d.example:65535"));
         assertTrue(filter.isAllowed("https://a.example"));
@@ -694,9 +697,10 @@ public class McpControllerTest {
     @Test
     public void originIsHiddenFromDownstreamFilters() throws Exception {
         final String[] seen = {"unset"};
-        McpOriginFilter filter = new McpOriginFilter(true, McpSettings.parseOrigins(ALLOWED_ORIGIN));
+        McpOriginFilter filter = new McpOriginFilter(true, McpSettings.parseOrigins(ALLOWED_ORIGIN), McpTestSecrets.GATEWAY_SECRET);
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/mcp");
         request.addHeader("Origin", ALLOWED_ORIGIN);
+        request.addHeader(McpSettings.GATEWAY_TOKEN_HEADER, McpTestSecrets.GATEWAY_SECRET);
         filter.doFilter(request, new MockHttpServletResponse(), (req, res) ->
             seen[0] = ((javax.servlet.http.HttpServletRequest) req).getHeader("Origin"));
         assertNull("Tomcat's wildcard CorsFilter must not see the Origin", seen[0]);
@@ -707,11 +711,11 @@ public class McpControllerTest {
         final int[] calls = {0};
         MockHttpServletRequest rest = new MockHttpServletRequest("GET", "/api/v1/info");
         rest.addHeader("Origin", "https://evil.example");
-        new McpOriginFilter(true, McpSettings.parseOrigins(ALLOWED_ORIGIN)).doFilter(rest, new MockHttpServletResponse(), (req, res) -> calls[0]++);
+        new McpOriginFilter(true, McpSettings.parseOrigins(ALLOWED_ORIGIN), McpTestSecrets.GATEWAY_SECRET).doFilter(rest, new MockHttpServletResponse(), (req, res) -> calls[0]++);
 
         MockHttpServletRequest mcp = new MockHttpServletRequest("POST", "/api/v1/mcp");
         mcp.addHeader("Origin", "https://evil.example");
-        new McpOriginFilter(false, McpSettings.parseOrigins(ALLOWED_ORIGIN)).doFilter(mcp, new MockHttpServletResponse(), (req, res) -> calls[0]++);
+        new McpOriginFilter(false, McpSettings.parseOrigins(ALLOWED_ORIGIN), McpTestSecrets.GATEWAY_SECRET).doFilter(mcp, new MockHttpServletResponse(), (req, res) -> calls[0]++);
         assertEquals(2, calls[0]);
     }
 

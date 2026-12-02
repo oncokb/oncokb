@@ -21,6 +21,7 @@ import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 
+import javax.annotation.PostConstruct;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.ByteArrayOutputStream;
@@ -87,7 +88,17 @@ public class McpController {
     @Autowired
     McpResourceRegistry resourceRegistry;
 
-    void setMaxRequestBytes(int maxRequestBytes) {
+    /**
+     * Second line of defence behind {@link McpOriginFilter#init}: the MCP beans exist only when
+     * MCP is enabled, and then a missing or weak {@value McpSettings#GATEWAY_SECRET} stops startup
+     * even if the filter were not mapped. The value is not kept here.
+     */
+    @PostConstruct
+    void requireGatewaySecret() {
+        McpSettings.gatewaySecret();
+    }
+
+        void setMaxRequestBytes(int maxRequestBytes) {
         this.maxRequestBytes = maxRequestBytes;
     }
 

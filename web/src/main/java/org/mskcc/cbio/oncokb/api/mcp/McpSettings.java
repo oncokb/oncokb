@@ -30,6 +30,11 @@ import java.util.Set;
  *     Larger results are cut down and say so (see {@link McpResultCap}). Default
  *     {@value #DEFAULT_MAX_RESULT_BYTES}; values below {@link #MIN_RESULT_BYTES} (4096) stop
  *     startup.</li>
+ *     <li>{@value #GATEWAY_SECRET}: shared secret the oncokb-public gateway sends in the
+ *     {@value #GATEWAY_TOKEN_HEADER} header. Every request to the MCP path must carry it (see
+ *     {@link McpOriginFilter}). Required when MCP is enabled: unset, blank, shorter than
+ *     {@value #MIN_GATEWAY_SECRET_LENGTH} characters, with leading or trailing whitespace, or with
+ *     characters outside visible ASCII stops startup. Never read when MCP is off and never logged.</li>
  * </ul>
  */
 public final class McpSettings {
@@ -42,6 +47,10 @@ public final class McpSettings {
     /** Smallest accepted result cap: room for the capped payload's fallback plus the text content. */
     static final int MIN_RESULT_BYTES = McpResultCap.MIN_PAYLOAD_BYTES + McpToolResult.TEXT_RESERVE_BYTES;
 
+    public static final String GATEWAY_SECRET = "mcp.gateway_secret";
+    public static final String GATEWAY_TOKEN_HEADER = "X-OncoKB-Gateway-Token";
+    static final int MIN_GATEWAY_SECRET_LENGTH = 32;
+
     private McpSettings() {
     }
 
@@ -51,6 +60,32 @@ public final class McpSettings {
 
     public static Set<String> allowedOrigins() {
         return parseOrigins(PropertiesUtils.getProperties(ALLOWED_ORIGINS));
+    }
+
+    /**
+     * The configured gateway secret, validated. Only call this when MCP is enabled. The error names
+     * the property but never includes its value.
+     */
+    public static String gatewaySecret() {
+        return checkGatewaySecret(PropertiesUtils.getProperties(GATEWAY_SECRET));
+    }
+
+    static String checkGatewaySecret(String value) {
+        if (StringUtils.isBlank(value)) {
+            throw new IllegalStateException(GATEWAY_SECRET + " must be set when " + ENABLED + "=true");
+        }
+        if (value.length() < MIN_GATEWAY_SECRET_LENGTH) {
+            throw new IllegalStateException(GATEWAY_SECRET + " must be at least " + MIN_GATEWAY_SECRET_LENGTH + " characters long");
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            // Visible ASCII only: it is sent as an HTTP header value, where surrounding whitespace is
+            // stripped and non-ASCII bytes are not reliably preserved, so anything else could never match.
+            if (c < 0x21 || c > 0x7e) {
+                throw new IllegalStateException(GATEWAY_SECRET + " must contain only visible ASCII characters (no whitespace)");
+            }
+        }
+        return value;
     }
 
     public static int maxRequestBytes() {

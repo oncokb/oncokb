@@ -42,7 +42,10 @@ public class McpGuidesTest {
         controller.resourceRegistry = registry;
         controller.setMaxRequestBytes(16384);
         mvc = MockMvcBuilders.standaloneSetup(controller)
-            .addFilters(new McpOriginFilter(true, McpSettings.parseOrigins(ALLOWED_ORIGIN)))
+            .addFilters(new McpOriginFilter(true, McpSettings.parseOrigins(ALLOWED_ORIGIN), McpTestSecrets.GATEWAY_SECRET))
+            // Every request carries the gateway secret, as the gateway sends it; McpGatewaySecretTest covers its absence.
+            .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/")
+                .header(McpSettings.GATEWAY_TOKEN_HEADER, McpTestSecrets.GATEWAY_SECRET))
             .build();
     }
 
