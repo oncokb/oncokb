@@ -27,7 +27,7 @@ public class GitHubUtilsArchivedDataCacheTest {
 
     @Test
     public void repeatCallsAreServedFromTheCache() throws Exception {
-        Cache<List<String>, String> cache = GitHubUtils.newArchivedDataCache(1024);
+        Cache<List<String>, String> cache = GitHubUtils.newArchivedDataCache(16L * GitHubUtils.ARCHIVED_DATA_MIN_ENTRY_WEIGHT);
         for (int i = 0; i < 5; i++) {
             assertEquals("content of v4.25/cancer_gene_list.json",
                 GitHubUtils.getOncoKBData("v4.25", "cancer_gene_list.json", cache, fetcher()));
@@ -37,7 +37,7 @@ public class GitHubUtilsArchivedDataCacheTest {
 
     @Test
     public void versionAndFileNameAreBothPartOfTheKey() throws Exception {
-        Cache<List<String>, String> cache = GitHubUtils.newArchivedDataCache(1024);
+        Cache<List<String>, String> cache = GitHubUtils.newArchivedDataCache(16L * GitHubUtils.ARCHIVED_DATA_MIN_ENTRY_WEIGHT);
         GitHubUtils.getOncoKBData("v4.25", "cancer_gene_list.json", cache, fetcher());
         GitHubUtils.getOncoKBData("v4.25", "all_curated_genes.json", cache, fetcher());
         GitHubUtils.getOncoKBData("v4.24", "cancer_gene_list.json", cache, fetcher());
@@ -48,7 +48,7 @@ public class GitHubUtilsArchivedDataCacheTest {
 
     @Test
     public void failuresAreNotCached() throws Exception {
-        Cache<List<String>, String> cache = GitHubUtils.newArchivedDataCache(1024);
+        Cache<List<String>, String> cache = GitHubUtils.newArchivedDataCache(16L * GitHubUtils.ARCHIVED_DATA_MIN_ENTRY_WEIGHT);
         final int[] calls = {0};
         GitHubUtils.DataFetcher failing = (version, fileName) -> {
             calls[0]++;
@@ -79,24 +79,31 @@ public class GitHubUtilsArchivedDataCacheTest {
     }
 
     @Test
+    public void emptyFilesStillCountAgainstTheBound() throws Exception {
+        // Each entry weighs at least ARCHIVED_DATA_MIN_ENTRY_WEIGHT, so 3 of them fit in 3x that.
+        Cache<List<String>, String> cache = GitHubUtils.newArchivedDataCache(3L * GitHubUtils.ARCHIVED_DATA_MIN_ENTRY_WEIGHT);
+        GitHubUtils.DataFetcher empty = (version, fileName) -> "";
+        for (int i = 0; i < 50; i++) {
+            GitHubUtils.getOncoKBData("v4." + i, "cancer_gene_list.json", cache, empty);
+        }
+        assertTrue("cached " + cache.size(), cache.size() <= 3);
+        assertTrue(cache.size() >= 1);
+    }
+
+    @Test
     public void cacheIsBoundedByContentSize() throws Exception {
-        // Each value is 38-40 chars; 100 chars of room holds at most two of them.
-        Cache<List<String>, String> cache = GitHubUtils.newArchivedDataCache(100);
+        // Each value is below the minimum entry weight, so 2.5x that holds at most two of them.
+        Cache<List<String>, String> cache = GitHubUtils.newArchivedDataCache(5L * GitHubUtils.ARCHIVED_DATA_MIN_ENTRY_WEIGHT / 2);
         for (int i = 0; i < 20; i++) {
             GitHubUtils.getOncoKBData("v4." + i, "cancer_gene_list.json", cache, fetcher());
         }
-        long total = 0;
-        for (String value : cache.asMap().values()) {
-            total += value.length();
-        }
-        assertTrue("cached " + total + " chars", total <= 100);
-        assertTrue(cache.size() <= 2);
+        assertTrue("cached " + cache.size(), cache.size() <= 2);
         assertTrue(GitHubUtils.ARCHIVED_DATA_CACHE_MAX_CHARS > 0);
     }
 
     @Test
     public void nullKeysBypassTheCache() throws Exception {
-        Cache<List<String>, String> cache = GitHubUtils.newArchivedDataCache(1024);
+        Cache<List<String>, String> cache = GitHubUtils.newArchivedDataCache(16L * GitHubUtils.ARCHIVED_DATA_MIN_ENTRY_WEIGHT);
         GitHubUtils.getOncoKBData(null, "cancer_gene_list.json", cache, fetcher());
         GitHubUtils.getOncoKBData(null, "cancer_gene_list.json", cache, fetcher());
         assertEquals(2, fetched.size());

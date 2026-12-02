@@ -34,12 +34,15 @@ public class GitHubUtils {
     /** Upper bound on the archived-file cache, in UTF-16 chars of cached file content (~32 MB). */
     static final long ARCHIVED_DATA_CACHE_MAX_CHARS = 16L * 1024 * 1024;
     static final long ARCHIVED_DATA_CACHE_HOURS = 24;
+    /** Smallest weight charged per entry, so empty or tiny files still count against the bound. */
+    static final int ARCHIVED_DATA_MIN_ENTRY_WEIGHT = 1024;
 
     /**
      * Archived release files fetched as text, keyed by (version, file name). Released files do not
      * change, so a repeat request is served from memory instead of spending the shared GitHub
      * token's rate limit (each miss costs at least three GitHub API calls). Bounded by total size
-     * and expired after a day; only successful fetches are stored. The GZ downloads
+     * (each entry weighs at least {@value #ARCHIVED_DATA_MIN_ENTRY_WEIGHT}) and expired after a day,
+     * so a corrected archive file can be served stale for up to 24 h; only successful fetches are stored. The GZ downloads
      * ({@link #getOncoKBDataInBytes}) are not cached.
      */
     private static final Cache<List<String>, String> ARCHIVED_DATA = newArchivedDataCache(ARCHIVED_DATA_CACHE_MAX_CHARS);
@@ -53,7 +56,7 @@ public class GitHubUtils {
             // One segment, so a single large file (all curated genes with evidence) can use the whole budget.
             .concurrencyLevel(1)
             .maximumWeight(maxChars)
-            .weigher((List<String> key, String value) -> value.length())
+            .weigher((List<String> key, String value) -> Math.max(ARCHIVED_DATA_MIN_ENTRY_WEIGHT, value.length()))
             .expireAfterWrite(ARCHIVED_DATA_CACHE_HOURS, TimeUnit.HOURS)
             .build();
     }

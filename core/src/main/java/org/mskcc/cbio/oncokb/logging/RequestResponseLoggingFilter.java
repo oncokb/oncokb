@@ -103,10 +103,11 @@ public class RequestResponseLoggingFilter extends OncePerRequestFilter {
                 .append(" ")
                 .append(request.getRequestURI());
 
-        byte[] requestBody = request.getContentAsByteArray();
-        if (logBody && requestBody.length > 0) {
-            String body = new String(requestBody, StandardCharsets.UTF_8);
-            requestLog.append("\nBody: ").append(body);
+        if (logBody) {
+            byte[] requestBody = request.getContentAsByteArray();
+            if (requestBody.length > 0) {
+                requestLog.append("\nBody: ").append(new String(requestBody, StandardCharsets.UTF_8));
+            }
         }
 
         LOGGER.debug(requestLog.toString());
@@ -117,10 +118,11 @@ public class RequestResponseLoggingFilter extends OncePerRequestFilter {
         responseLog.append("Response: ")
                 .append(response.getStatusCode());
 
-        byte[] responseBody = response.getContentAsByteArray();
-        if (logBody && responseBody.length > 0) {
-            String body = new String(responseBody, StandardCharsets.UTF_8);
-            responseLog.append("\nBody: ").append(body);
+        if (logBody) {
+            byte[] responseBody = response.getContentAsByteArray();
+            if (responseBody.length > 0) {
+                responseLog.append("\nBody: ").append(new String(responseBody, StandardCharsets.UTF_8));
+            }
         }
 
         LOGGER.debug(responseLog.toString());
