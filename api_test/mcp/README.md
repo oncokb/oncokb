@@ -85,15 +85,26 @@ fails (it is never skipped).
 Gold cases that need regimens or Dx/Px rows ask for `detail: full` and assert `truncation` is absent,
 so a cap cut shows up as such. Parity takes exactly those MCP-only fields off (`bench/parity.py`):
 
-- A cut answer's records must hold non-negative integer counts with returned <= original. The
-  original size must match REST, and what MCP kept must be the REST prefix in order.
-- Every page of a gene-list walk is checked: offset, limit, returned, total and totalUnfiltered,
-  a boolean `hasMore` (false only on the last page, with no `nextOffset`), the exact `genePage`
-  link on each gene, its genes equal in order to the REST window at that offset, and any cut of
-  that window. Only then is the assembled list compared with REST.
-- The compact check requires, for `treatmentLimit` covering every treatment and an uncut answer,
-  exactly the REST treatments (as a multiset) with consistent counts. A field empty in REST must
-  be absent from the compact answer.
+- Each cut is keyed by a valid RFC 6901 pointer: a leading `/`, only `~0`/`~1` escapes, array
+  indices in canonical non-negative decimal and in range. Its record must hold non-negative integer
+  counts with returned <= original, and the original size must match REST. A string's size is in
+  UTF-16 code units, as Java's `String.length()` counts it, and a string cut never ends inside a
+  surrogate pair (`McpText.prefix`). What MCP kept must be the REST prefix in order.
+- Every page of a gene-list walk is checked:
+  - the envelope: offset, limit, returned, total, totalUnfiltered, and `evidenceIncluded` equal to
+    the request
+  - `hasMore` is a boolean, false only on the last page, which has no `nextOffset`
+  - the exact `genePage` link on each gene that gets one, and no `genePage` key at all (not even
+    null) on any other gene
+  - its genes equal in order to the REST window at that offset, and any cut of that window
+
+  Only then is the assembled list compared with REST.
+- The compact check mirrors core's compaction rules. Text values are trimmed with Java's
+  `String.trim()`, and a field empty in REST must be absent from the compact answer.
+  `genomicIndicators` lists the trimmed names when REST's array is non-empty (an empty list if
+  every name is blank) and is absent otherwise. For `treatmentLimit` covering every treatment and
+  an uncut answer, the treatments must be exactly the REST treatments (as a multiset), with
+  consistent counts.
 
 Rules for gold values:
 
