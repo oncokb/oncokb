@@ -52,7 +52,8 @@ cases:
     note: >-
       detail=full returns the REST body under the 32 KB cap. BRAF V600E with no tumor type is ~59 KB
       (30 treatments), so the cap keeps the first treatments (a prefix of the REST order) and records
-      originalCount 30 in truncation.cuts. Parity (parity.protein.braf-v600e) checks the prefix.
+      originalCount 30 in truncation.cuts. Pinned for the v7.1 demo dump and the default cap: exactly
+      30 -> 13. Parity (parity.protein.braf-v600e) checks the 13 are the REST prefix in order.
     tool: annotate_mutations_byProteinChange
     args: {hugoSymbol: BRAF, alteration: V600E, detail: full}
     expect:
@@ -61,8 +62,8 @@ cases:
       - {type: equals, path: truncation.truncated, value: true}
       - {type: equals, path: truncation.maxBytes, value: 31744}
       - {type: equals, path: truncation.cuts./treatments.originalCount, value: 30}
-      - {type: present, path: truncation.cuts./treatments.returnedCount}
-      - {type: length, path: treatments, min: 1, max: 29}
+      - {type: equals, path: truncation.cuts./treatments.returnedCount, value: 13}
+      - {type: length, path: treatments, eq: 13}
       - {type: equals, path: provenance.dataVersion, value: v7.1}
   - id: compact.cap.full-detail-with-tumor-type-fits
     family: size_cap

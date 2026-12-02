@@ -12,7 +12,8 @@ import pytest
 
 from _runner import check_advertised
 from bench.client import rest_get, tool_payload
-from bench.parity import TRUNCATION, apply_cuts, check_provenance, compact_subset_problems, compare, strip_mcp_only
+from bench.parity import (TRUNCATION, apply_cuts, check_gene_pages, check_omitted, check_provenance,
+                          compact_summary_problems, compare, strip_mcp_only)
 from conftest import _META, case_params
 
 MAX_PAGES = 200
@@ -27,32 +28,27 @@ def _data_version() -> str | None:
     return (_META.get("server") or {}).get("dataVersion")
 
 
-def _walk_pages(sdk, case, record) -> tuple[dict[str, Any], list[str]]:
-    """All pages of a paged gene list, as one payload; problems with the paging envelope."""
-    key = "genes"
+def _walk_pages(sdk, case, tools, record) -> tuple[list[tuple[int, Any]], int, list[str]]:
+    """Requests every page of a paged gene list, following nextOffset. Returns [(offset, page)], the
+    page limit in force and provenance problems; the pages themselves are checked by
+    bench.parity.check_gene_pages."""
+    limit = case.args.get("limit", tools[case.tool].inputSchema["properties"]["limit"].get("default"))
+    pages: list[tuple[int, Any]] = []
     problems: list[str] = []
-    items: list[Any] = []
-    offset, pages, first = 0, 0, None
-    while True:
+    offset = 0
+    while len(pages) < MAX_PAGES:
         result = sdk.call_tool(case.tool, {**case.args, "offset": offset}, case_id=case.id)
         page, is_error, text = tool_payload(result)
         assert not is_error, f"MCP tool error: {text[:300]}"
-        first = first or page
+        pages.append((offset, page))
         problems += [f"page at offset {offset}: {p}" for p in check_provenance(page, _data_version())]
-        if page.get("offset") != offset or page.get("returned") != len(page.get(key, [])):
-            problems.append(f"page at offset {offset}: offset/returned do not describe the page")
-        items.extend(page.get(key, []))
-        pages += 1
-        if not page.get("hasMore"):
+        next_offset = page.get("nextOffset") if isinstance(page, dict) else None
+        if page.get("hasMore") is not True or not isinstance(next_offset, int) or next_offset <= offset:
             break
-        if page.get("nextOffset") != offset + len(page.get(key, [])) or pages >= MAX_PAGES:
-            problems.append(f"page at offset {offset}: nextOffset {page.get('nextOffset')} does not continue the walk")
-            break
-        offset = page["nextOffset"]
-    record["pages"] = pages
-    if first.get("total") != len(items):
-        problems.append(f"total {first.get('total')} != {len(items)} genes walked")
-    return {**first, key: items}, problems
+        offset = next_offset
+    record["pages"] = len(pages)
+    record["cut_pages"] = sum(1 for _, p in pages if isinstance(p, dict) and TRUNCATION in p)
+    return pages, limit, problems
 
 
 @pytest.mark.parametrize("case", case_params("parity"))
@@ -63,12 +59,15 @@ def test_parity(case, sdk, tools, base_url, record):
     paged = "limit" in tools[case.tool].inputSchema.get("properties", {})
 
     if paged:
-        payload, problems = _walk_pages(sdk, case, record)
         assert isinstance(rest_body, list), "REST gene list should be a JSON array"
-        if payload.get("total") != len(rest_body):
-            problems.append(f"total {payload.get('total')} != REST {len(rest_body)} genes")
-        problems += [f"gene {g.get('hugoSymbol')}: genePage {g.get('genePage')!r}" for g in payload["genes"]
-                     if "genePage" in g and not str(g["genePage"]).startswith("https://www.oncokb.org/")]
+        pages, limit, problems = _walk_pages(sdk, case, tools, record)
+        mcp_genes_raw = [g for _, p in pages if isinstance(p, dict) for g in p.get("genes") or []]
+        rest_body, omit_problems = check_omitted(rest_body, mcp_genes_raw, case.mcp_omits)
+        genes, page_problems = check_gene_pages(
+            pages, rest_body, limit, links_only_annotated=case.tool == "utils_cancerGeneList",
+            filtered=bool({"hugoSymbols", "geneTypes"} & set(case.args)))
+        problems += omit_problems + page_problems
+        payload = {"genes": genes}
     else:
         result = sdk.call_tool(case.tool, case.args, case_id=case.id)
         payload, is_error, text = tool_payload(result)
@@ -81,7 +80,7 @@ def test_parity(case, sdk, tools, base_url, record):
             # The cap cut the answer: compare with the same cut applied to REST, after checking the
             # cut record against what REST actually returned.
             record["truncation_cuts"] = payload[TRUNCATION].get("cuts")
-            rest_body, cut_problems = apply_cuts(rest_body, payload[TRUNCATION])
+            rest_body, cut_problems = apply_cuts(rest_body, payload[TRUNCATION], strip_mcp_only(payload, None))
             problems += cut_problems
     if problems:
         _fail(case.id, record, "MCP-only fields or paging are wrong", problems)
@@ -111,6 +110,6 @@ def test_compact_is_faithful_summary(case, sdk, tools, base_url, record):
     assert not is_error, f"MCP tool error: {text[:300]}"
     assert TRUNCATION not in compact, f"compact answer was cut: {compact[TRUNCATION]}"
     assert len(rest_body.get("treatments") or []) <= 50, "case has more treatments than treatmentLimit allows"
-    problems = compact_subset_problems(compact, rest_body) + check_provenance(compact, _data_version())
+    problems = compact_summary_problems(compact, rest_body, 50) + check_provenance(compact, _data_version())
     if problems:
         _fail(case.id, record, "compact summary disagrees with the full REST answer", problems)

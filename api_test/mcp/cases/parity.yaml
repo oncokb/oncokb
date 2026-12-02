@@ -148,11 +148,12 @@ cases:
     family: metadata
     note: >-
       With includeEvidence=false MCP leaves summary and background out of each gene, while REST
-      returns them as empty strings; only those two keys are ignored.
+      returns them as empty strings. mcp_omits checks both (every MCP gene lacks the keys, every REST
+      gene has exactly "") before they are taken off REST for the comparison.
     tool: utils_allCuratedGenes
     args: {includeEvidence: false}
     rest: {path: /api/v1/utils/allCuratedGenes, params: {includeEvidence: false}}
-    ignore: ["[].summary", "[].background"]
+    mcp_omits: {summary: "", background: ""}
   - id: parity.meta.all-curated-genes-by-symbol
     family: metadata
     tool: utils_allCuratedGenes

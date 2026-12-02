@@ -2,13 +2,16 @@
 They need no server."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from bench.assertions import check
 from bench.loader import CASES_DIR, CaseFileError, load_cases
-from bench.parity import apply_cuts, check_provenance, compact_subset_problems, compare, strip_mcp_only
+from bench.assertions import check as check_assertion
+from bench.parity import (apply_cuts, check_gene_pages, check_omitted, check_provenance, compact_summary_problems,
+                          compare, gene_page_link, strip_mcp_only)
 
 pytestmark = pytest.mark.harness
 
@@ -119,23 +122,201 @@ def test_provenance_checks():
     assert len(check_provenance(bad, None)) == 2
 
 
-def test_compact_subset_detects_a_wrong_summary():
-    rest = {"query": {"hugoSymbol": "BRAF"}, "oncogenic": "Oncogenic", "highestResistanceLevel": None,
+def _rest_annotation():
+    return {"query": {"hugoSymbol": "BRAF", "alteration": "V600E", "tumorType": None, "hgvs": ""},
+            "oncogenic": "Oncogenic", "highestResistanceLevel": None, "tumorTypeSummary": "",
             "mutationEffect": {"knownEffect": "Gain-of-function"},
             "treatments": [{"level": "LEVEL_1", "fdaLevel": "LEVEL_Fda2", "drugs": [{"drugName": "A"}, {"drugName": "B"}],
                             "alterations": ["V600E"], "levelAssociatedCancerType": {"name": "", "mainType": {"name": "Melanoma"}}},
                            {"level": "LEVEL_R1", "drugs": [{"drugName": "C"}], "levelAssociatedCancerType": {"name": "NSCLC"}}],
             "diagnosticImplications": [{}], "prognosticImplications": []}
-    compact = {"detail": "compact", "query": {"hugoSymbol": "BRAF"}, "oncogenic": "Oncogenic",
-               "mutationEffect": "Gain-of-function",
-               "treatments": [{"drugs": "A + B", "evidence": "sensitivity", "level": "LEVEL_1", "fdaLevel": "LEVEL_Fda2",
-                               "cancerType": "Melanoma", "alterations": ["V600E"]}],
-               "treatmentsTotal": 2, "treatmentsReturned": 1, "treatmentsTruncated": True,
-               "sensitiveTreatmentsTotal": 1, "resistanceTreatmentsTotal": 1,
-               "diagnosticImplicationsTotal": 1, "prognosticImplicationsTotal": 0}
-    assert compact_subset_problems(compact, rest) == []
-    assert compact_subset_problems({**compact, "mutationEffect": "Loss-of-function"}, rest)
-    assert compact_subset_problems({**compact, "highestResistanceLevel": "LEVEL_R1"}, rest)
-    assert compact_subset_problems({**compact, "treatmentsTotal": 3}, rest)
-    wrong_drug = {**compact, "treatments": [{**compact["treatments"][0], "drugs": "A + D"}]}
-    assert compact_subset_problems(wrong_drug, rest)
+
+
+def _compact_annotation():
+    return {"detail": "compact", "query": {"hugoSymbol": "BRAF", "alteration": "V600E"}, "oncogenic": "Oncogenic",
+            "mutationEffect": "Gain-of-function",
+            "treatments": [{"drugs": "A + B", "evidence": "sensitivity", "level": "LEVEL_1", "fdaLevel": "LEVEL_Fda2",
+                            "cancerType": "Melanoma", "alterations": ["V600E"]},
+                           {"drugs": "C", "evidence": "resistance", "level": "LEVEL_R1", "cancerType": "NSCLC"}],
+            "treatmentsTotal": 2, "treatmentsReturned": 2, "treatmentsTruncated": False,
+            "sensitiveTreatmentsTotal": 1, "resistanceTreatmentsTotal": 1,
+            "diagnosticImplicationsTotal": 1, "prognosticImplicationsTotal": 0}
+
+
+def test_compact_summary_detects_a_wrong_summary():
+    rest, compact = _rest_annotation(), _compact_annotation()
+    assert compact_summary_problems(compact, rest, 50) == []
+    assert compact_summary_problems({**compact, "mutationEffect": "Loss-of-function"}, rest, 50)
+    assert compact_summary_problems({**compact, "highestResistanceLevel": "LEVEL_R1"}, rest, 50)
+    assert compact_summary_problems({**compact, "treatmentsTotal": 3}, rest, 50)
+    wrong_drug = {**compact, "treatments": [{**compact["treatments"][0], "drugs": "A + D"}, compact["treatments"][1]]}
+    assert compact_summary_problems(wrong_drug, rest, 50)
+    # With a smaller treatmentLimit a prefix is fine, with consistent counts.
+    one = {**compact, "treatments": compact["treatments"][:1], "treatmentsReturned": 1, "treatmentsTruncated": True}
+    assert compact_summary_problems(one, rest, 1) == []
+
+
+# ----------------------------------------------------------------------------- review fixes (#4286 r1)
+# Each test feeds a bad response that the 9705c1f8 logic accepted and shows the new check rejects it.
+# Where that logic no longer exists, _legacy_* reproduces it line for line.
+
+def test_fix1_omitted_gene_fields_are_checked_not_just_ignored():
+    rest = [{"hugoSymbol": "BRAF", "summary": "", "background": ""}]
+    leaked = [{"hugoSymbol": "BRAF", "summary": "leaked evidence text", "background": ""}]   # MCP leaks evidence
+    nonempty_rest = [{"hugoSymbol": "BRAF", "summary": "REST has text", "background": ""}]
+    clean = [{"hugoSymbol": "BRAF"}]
+    ignore = ("[].summary", "[].background")
+    # Old: the case ignored both keys on both sides, so both bad responses compared equal.
+    assert compare(leaked, rest, ignore)[0] == []
+    assert compare(clean, nonempty_rest, ignore)[0] == []
+    spec = {"summary": "", "background": ""}
+    assert check_omitted(rest, leaked, spec)[1], "MCP must omit the fields"
+    assert check_omitted(nonempty_rest, clean, spec)[1], "REST must hold exactly the stated value"
+    assert check_omitted([{"hugoSymbol": "BRAF"}], clean, spec)[1], "REST must have the field"
+    normalized, problems = check_omitted(rest, clean, spec)
+    assert problems == [] and compare(clean, normalized)[0] == []
+
+
+def _legacy_apply_array_cut(node, record):
+    # 9705c1f8 apply_cuts for an array: only originalCount was checked, then node[:returnedCount].
+    problems = [] if record.get("originalCount") == len(node) else ["originalCount"]
+    return node[: record.get("returnedCount", 0)], problems
+
+
+def test_fix2_cut_counts_must_be_valid_and_prefix_in_order():
+    rest = {"treatments": [{"d": 1}, {"d": 2}, {"d": 3}, {"d": 4}]}
+    # Negative returnedCount: the old slice silently kept 3 items, and nothing complained.
+    kept, problems = _legacy_apply_array_cut(rest["treatments"], {"originalCount": 4, "returnedCount": -1})
+    assert len(kept) == 3 and problems == []
+    for bad in ({"originalCount": 4, "returnedCount": -1}, {"originalCount": 4, "returnedCount": 5},
+                {"originalCount": 4, "returnedCount": True}, {"originalCount": "4", "returnedCount": 2}):
+        _, problems = apply_cuts(rest, {"truncated": True, "cuts": {"/treatments": bad}})
+        assert problems and "non-negative integers" in problems[0], bad
+    # Reordered prefix: the old multiset comparison accepted it.
+    reordered = {"treatments": [{"d": 2}, {"d": 1}]}
+    cut = {"truncated": True, "cuts": {"/treatments": {"originalCount": 4, "returnedCount": 2}}}
+    old_rest, old_problems = apply_cuts(rest, cut)            # no MCP side given: the old behavior
+    assert old_problems == [] and compare(reordered, old_rest)[0] == []
+    _, problems = apply_cuts(rest, cut, reordered)
+    assert problems == ["cut /treatments: the items MCP kept are not the REST prefix in order"]
+    assert apply_cuts(rest, cut, {"treatments": [{"d": 1}, {"d": 2}]})[1] == []
+    # Wrong item count kept by MCP versus the record.
+    assert apply_cuts(rest, cut, {"treatments": [{"d": 1}]})[1]
+
+
+def test_fix2_braf_fixture_pins_30_to_13():
+    case = next(c for c in load_cases().cases if c.id == "compact.cap.full-detail-reports-treatment-cut")
+    bad = {"detail": "full", "mutationEffect": {"knownEffect": "Gain-of-function"}, "provenance": {"dataVersion": "v7.1"},
+           "truncation": {"truncated": True, "maxBytes": 31744,
+                          "cuts": {"/treatments": {"originalCount": 30, "returnedCount": 12}}},
+           "treatments": [{}] * 12}
+    old_expect = [{"type": "present", "path": "truncation.cuts./treatments.returnedCount"},
+                  {"type": "length", "path": "treatments", "min": 1, "max": 29}]
+    assert all(check_assertion(a, bad, False, "") is None for a in old_expect)
+    assert any(check_assertion(a, bad, False, "") for a in case.expect)
+    good = {**bad, "truncation": {**bad["truncation"], "cuts": {"/treatments": {"originalCount": 30, "returnedCount": 13}}},
+            "treatments": [{}] * 13}
+    assert all(check_assertion(a, good, False, "") is None for a in case.expect)
+
+
+def _gene(symbol, annotated=True):
+    return {"hugoSymbol": symbol, "oncokbAnnotated": annotated}
+
+
+def _page(offset, genes, total, limit=2, has_more=None, **extra):
+    has_more = offset + len(genes) < total if has_more is None else has_more
+    page = {"total": total, "totalUnfiltered": total, "offset": offset, "limit": limit, "returned": len(genes),
+            "hasMore": has_more, "genes": [{**g, **({"genePage": gene_page_link(g["hugoSymbol"])}
+                                                    if g.get("oncokbAnnotated") else {})} for g in genes]}
+    if has_more and genes:
+        page["nextOffset"] = offset + len(genes)
+    page.update(extra)
+    return page
+
+
+def _legacy_walk_problems(pages):
+    # 9705c1f8 _walk_pages: offset/returned per page, nextOffset continuity, first page's total only.
+    problems, items = [], []
+    for offset, page in pages:
+        if page.get("offset") != offset or page.get("returned") != len(page.get("genes", [])):
+            problems.append("offset/returned")
+        items.extend(page.get("genes", []))
+        if not page.get("hasMore"):
+            break
+        if page.get("nextOffset") != offset + len(page.get("genes", [])):
+            problems.append("nextOffset")
+            break
+    if pages[0][1].get("total") != len(items):
+        problems.append("total")
+    return problems
+
+
+def test_fix3_every_gene_page_is_checked():
+    rest = [_gene("A"), _gene("B"), _gene("C", annotated=False)]
+    good = [(0, _page(0, rest[:2], 3)), (2, _page(2, rest[2:], 3))]
+    genes, problems = check_gene_pages(good, rest, 2, links_only_annotated=True)
+    assert problems == [] and genes == rest
+    bad_cases = {
+        "hasMore missing": [(0, _page(0, rest[:2], 3)), (2, {k: v for k, v in _page(2, rest[2:], 3).items() if k != "hasMore"})],
+        "hasMore not boolean": [(0, _page(0, rest[:2], 3)), (2, _page(2, rest[2:], 3, has_more=0))],
+        "missing genePage": [(0, {**_page(0, rest[:2], 3), "genes": [_gene("A"), _gene("B")]}), (2, _page(2, rest[2:], 3))],
+        "malformed genePage": [(0, {**_page(0, rest[:2], 3), "genes": [{**_gene("A"), "genePage": "http://x"}, {**_gene("B"), "genePage": gene_page_link("B")}]}), (2, _page(2, rest[2:], 3))],
+        "total drifts on page 2": [(0, _page(0, rest[:2], 3)), (2, {**_page(2, rest[2:], 3), "total": 4})],
+        "wrong genes on page 2": [(0, _page(0, rest[:2], 3)), (2, _page(2, [_gene("Z", annotated=False)], 3))],
+    }
+    for name, pages in bad_cases.items():
+        assert _legacy_walk_problems(pages) == [], f"old walk should have accepted: {name}"
+        assert check_gene_pages(pages, rest, 2, links_only_annotated=True)[1], f"new check must reject: {name}"
+    # A cut page: its /genes cut must match the REST window (originalCount) and keep its prefix.
+    cut_page = _page(0, rest[:1], 3, limit=2, suggestedLimit=1,
+                     truncation={"truncated": True, "cuts": {"/genes": {"originalCount": 2, "returnedCount": 1}}})
+    pages = [(0, cut_page), (1, _page(1, rest[1:], 3, limit=2))]
+    assert check_gene_pages(pages, rest, 2, links_only_annotated=True)[1] == []
+    lying = [(0, {**cut_page, "truncation": {"truncated": True, "cuts": {"/genes": {"originalCount": 7, "returnedCount": 1}}}}),
+             (1, _page(1, rest[1:], 3, limit=2))]
+    assert _legacy_walk_problems(lying) == []
+    assert any("originalCount 7 != REST 2" in p for p in check_gene_pages(lying, rest, 2, links_only_annotated=True)[1])
+
+
+def _legacy_compact_problems(compact, rest):
+    # 9705c1f8 compact_subset_problems, treatment and empty-field parts.
+    problems = []
+    for key in ("highestResistanceLevel", "tumorTypeSummary"):
+        if rest.get(key) in (None, "") and compact.get(key) not in (None, ""):
+            problems.append(key)
+    # (query fields were only compared when REST had a value, so a fabricated one was never checked)
+    returned = compact.get("treatments") or []
+    if compact.get("treatmentsReturned") != len(returned):
+        problems.append("treatmentsReturned")
+    if compact.get("treatmentsTruncated") != (len(returned) < len(rest["treatments"])):
+        problems.append("treatmentsTruncated")
+    pool = [json.dumps(t, sort_keys=True) for t in _compact_annotation()["treatments"]]
+    for t in returned:
+        k = json.dumps(t, sort_keys=True)
+        if k in pool:
+            pool.remove(k)
+        else:
+            problems.append("treatment")
+    return problems
+
+
+def test_fix4_compact_summary_must_be_complete_and_add_nothing():
+    rest, good = _rest_annotation(), _compact_annotation()
+    bad_cases = {
+        # All treatments requested (treatmentLimit 50) and nothing cut, yet only one is listed;
+        # the counts agree with the short list, so the old subset check passed it.
+        "missing treatment": {**good, "treatments": good["treatments"][:1], "treatmentsReturned": 1,
+                              "treatmentsTruncated": True},
+        # A field empty in REST is filled in with an empty value.
+        "blank field kept": {**good, "tumorTypeSummary": ""},
+        # A query value REST does not have.
+        "fabricated query value": {**good, "query": {**good["query"], "tumorType": "MEL"}},
+    }
+    for name, bad in bad_cases.items():
+        assert _legacy_compact_problems(bad, rest) == [], f"old check should have accepted: {name}"
+        assert compact_summary_problems(bad, rest, 50), f"new check must reject: {name}"
+    assert compact_summary_problems({**good, "treatmentsReturned": 1}, rest, 50)
+    assert compact_summary_problems({**good, "treatmentsTruncated": True}, rest, 50)
+    no_effect = {**rest, "mutationEffect": {"knownEffect": ""}}
+    assert compact_summary_problems(good, no_effect, 50), "mutationEffect must be absent when REST has none"
+    assert compact_summary_problems({k: v for k, v in good.items() if k != "mutationEffect"}, no_effect, 50) == []

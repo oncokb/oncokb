@@ -56,7 +56,10 @@ assertion keys. Every case has an `id`, a `family` (declared in the file's `fami
 - `source`: dump row references (A alteration, E evidence, C cancer type, T treatment, D drug)
 - `group`: `required` or `genome_nexus`
 - `rest`: `{path, params}`, for parity cases
-- `ignore`: dotted paths left out of parity
+- `ignore`: dotted paths left out of parity (`[]` means every list item)
+- `mcp_omits`: for gene-list parity, item fields MCP deliberately leaves out, mapped to the exact
+  value REST must hold (e.g. `{summary: "", background: ""}` with `includeEvidence: false`). Every
+  MCP item must lack them and every REST item must hold that value before they are dropped
 
 Assertion types: `equals`, `one_of`, `contains_text`, `matches`, `present`, `absent`, `is_null`,
 `not_empty`, `length`, `includes`, `set_equals`, `any_match` / `none_match` (with `where` path=value
@@ -80,8 +83,17 @@ fails (it is never skipped).
   JSON pointer, original and returned size of every cut, and counts are recomputed after the cut.
 
 Gold cases that need regimens or Dx/Px rows ask for `detail: full` and assert `truncation` is absent,
-so a cap cut shows up as such. Parity takes exactly those MCP-only fields off (`bench/parity.py`); when
-the cap cut a full answer it verifies the reported cut against REST and compares the matching prefix.
+so a cap cut shows up as such. Parity takes exactly those MCP-only fields off (`bench/parity.py`):
+
+- A cut answer's records must hold non-negative integer counts with returned <= original. The
+  original size must match REST, and what MCP kept must be the REST prefix in order.
+- Every page of a gene-list walk is checked: offset, limit, returned, total and totalUnfiltered,
+  a boolean `hasMore` (false only on the last page, with no `nextOffset`), the exact `genePage`
+  link on each gene, its genes equal in order to the REST window at that offset, and any cut of
+  that window. Only then is the assembled list compared with REST.
+- The compact check requires, for `treatmentLimit` covering every treatment and an uncut answer,
+  exactly the REST treatments (as a multiset) with consistent counts. A field empty in REST must
+  be absent from the compact answer.
 
 Rules for gold values:
 
