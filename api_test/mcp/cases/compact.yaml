@@ -1,18 +1,17 @@
-# Compact responses, paging and size cap: PR #4285 (detail=compact|full, treatmentLimit, limit/offset
-# paging). Every case lists the tool arguments it needs in requires_args and is skipped while the
-# server under test does not advertise them, so this family turns on by itself once #4285 is in the
-# tested build. Expected values come from the full (REST) responses on the v7.1 demo dump; the
-# compact field names follow #4285 at f0c4f96a and must be re-verified when it lands.
+# Compact responses, gene-list paging and the result size cap (PR #4285, always in the tested build
+# now). Expected values were checked on the live stack built from the merged #4287 head and traced
+# to the full REST responses on the v7.1 demo dump (BRAF V600E without a tumor type: 30 treatments).
+# The default result cap is 32 KB (31744-byte payload budget, mcp.max_result_bytes); a full BRAF
+# V600E answer is ~59 KB, so detail=full is cut and the cut is reported in truncation.cuts.
 schema_version: 1
 case_set: compact
-description: Compact annotation and paged list behavior (enabled once PR 4285 lands)
+description: Compact annotation, paged gene lists and the result size cap
 demo_dump_sha256: e0ccfed5ff4092f7ec3a5978ef21c50edfc748753c3f0296c09bc5593bac924c
-families: [compact_annotation, paging]
+families: [compact_annotation, paging, size_cap]
 
 cases:
   - id: compact.annotation.braf-v600e-default-limit
     family: compact_annotation
-    requires_args: [detail, treatmentLimit]
     note: BRAF V600E with no tumor type has 30 treatments in the full response.
     tool: annotate_mutations_byProteinChange
     args: {hugoSymbol: BRAF, alteration: V600E}
@@ -26,7 +25,6 @@ cases:
       - {type: equals, path: treatmentsTruncated, value: true}
   - id: compact.annotation.braf-v600e-limit-0
     family: compact_annotation
-    requires_args: [detail, treatmentLimit]
     tool: annotate_mutations_byProteinChange
     args: {hugoSymbol: BRAF, alteration: V600E, treatmentLimit: 0}
     expect:
@@ -36,7 +34,6 @@ cases:
       - {type: equals, path: highestSensitiveLevel, value: LEVEL_1}
   - id: compact.annotation.braf-v600e-limit-wide
     family: compact_annotation
-    requires_args: [detail, treatmentLimit]
     tool: annotate_mutations_byProteinChange
     args: {hugoSymbol: BRAF, alteration: V600E, treatmentLimit: 50}
     expect:
@@ -44,25 +41,41 @@ cases:
       - {type: equals, path: treatmentsTruncated, value: false}
   - id: compact.annotation.ros1-g2032r-nsclc-counts
     family: compact_annotation
-    requires_args: [detail, treatmentLimit]
     tool: annotate_mutations_byProteinChange
     args: {hugoSymbol: ROS1, alteration: G2032R, tumorType: NSCLC}
     expect:
       - {type: equals, path: treatmentsTotal, value: 3}
       - {type: equals, path: sensitiveTreatmentsTotal, value: 1}
       - {type: equals, path: resistanceTreatmentsTotal, value: 2}
-  - id: compact.annotation.full-detail-keeps-treatments
-    family: compact_annotation
-    requires_args: [detail]
+  - id: compact.cap.full-detail-reports-treatment-cut
+    family: size_cap
+    note: >-
+      detail=full returns the REST body under the 32 KB cap. BRAF V600E with no tumor type is ~59 KB
+      (30 treatments), so the cap keeps the first treatments (a prefix of the REST order) and records
+      originalCount 30 in truncation.cuts. Pinned for the v7.1 demo dump and the default cap: exactly
+      30 -> 13. Parity (parity.protein.braf-v600e) checks the 13 are the REST prefix in order.
     tool: annotate_mutations_byProteinChange
     args: {hugoSymbol: BRAF, alteration: V600E, detail: full}
     expect:
       - {type: equals, path: detail, value: full}
       - {type: equals, path: mutationEffect.knownEffect, value: Gain-of-function}
-      - {type: length, path: treatments, eq: 30}
+      - {type: equals, path: truncation.truncated, value: true}
+      - {type: equals, path: truncation.maxBytes, value: 31744}
+      - {type: equals, path: truncation.cuts./treatments.originalCount, value: 30}
+      - {type: equals, path: truncation.cuts./treatments.returnedCount, value: 13}
+      - {type: length, path: treatments, eq: 13}
+      - {type: equals, path: provenance.dataVersion, value: v7.1}
+  - id: compact.cap.full-detail-with-tumor-type-fits
+    family: size_cap
+    note: With a tumor type the full BRAF V600E answer (12 treatments, ~25 KB) fits, so nothing is cut.
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, tumorType: MEL, detail: full}
+    expect:
+      - {type: equals, path: detail, value: full}
+      - {type: absent, path: truncation}
+      - {type: equals, path: mutationEffect.knownEffect, value: Gain-of-function}
   - id: compact.paging.cancer-gene-list-first-page
     family: paging
-    requires_args: [limit, offset]
     note: The demo cancer gene list has 1032 genes.
     tool: utils_cancerGeneList
     args: {limit: 10, offset: 0}
@@ -74,7 +87,6 @@ cases:
       - {type: equals, path: nextOffset, value: 10}
   - id: compact.paging.cancer-gene-list-last-page
     family: paging
-    requires_args: [limit, offset]
     tool: utils_cancerGeneList
     args: {limit: 10, offset: 1030}
     expect:
@@ -83,7 +95,6 @@ cases:
       - {type: absent, path: nextOffset}
   - id: compact.paging.cancer-gene-list-exhausted
     family: paging
-    requires_args: [limit, offset]
     tool: utils_cancerGeneList
     args: {limit: 10, offset: 5000}
     expect:

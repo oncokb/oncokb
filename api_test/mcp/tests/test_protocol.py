@@ -7,6 +7,8 @@ import pytest
 from mcp.shared.exceptions import McpError
 from mcp.types import AnyUrl
 
+from bench.client import raw_post
+
 pytestmark = pytest.mark.protocol
 
 EXPECTED_TOOLS = {
@@ -190,9 +192,26 @@ def test_object_results_use_structured_content(sdk, record):
     assert len(result.content[0].text) < 2000
 
 
-def test_list_results_are_single_json_text(sdk, record):
+def test_list_results_are_structured_pages_with_text_summary(sdk, record):
+    # Gene lists are paged objects in structuredContent; the single text content is a short prose
+    # summary that points at structuredContent, not a second copy of the data.
     result = sdk.call_tool("utils_allCuratedGenes", {"includeEvidence": False})
     assert result.isError is False
-    assert result.structuredContent is None
-    assert len(result.content) == 1
-    assert isinstance(json.loads(result.content[0].text), list)
+    assert isinstance(result.structuredContent, dict)
+    assert isinstance(result.structuredContent.get("genes"), list)
+    assert len(result.content) == 1 and result.content[0].type == "text"
+    assert "structuredContent" in result.content[0].text
+    assert not result.content[0].text.lstrip().startswith(("[", "{"))
+
+
+def test_capped_result_fits_result_limit(mcp_url, record):
+    # The default mcp.max_result_bytes is 32 KB for the whole tools/call result (structuredContent,
+    # text and envelope). A full BRAF V600E answer is ~59 KB, so it must come back cut, within it.
+    r = raw_post(mcp_url, {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                           "params": {"name": "annotate_mutations_byProteinChange",
+                                      "arguments": {"hugoSymbol": "BRAF", "alteration": "V600E", "detail": "full"}}},
+                 headers={"MCP-Protocol-Version": "2025-11-25"}, name="tools/call")
+    assert r.status_code == 200
+    result = r.json()["result"]
+    assert result["structuredContent"]["truncation"]["truncated"] is True
+    assert len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= 32 * 1024

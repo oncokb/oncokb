@@ -70,8 +70,6 @@ def case_params(case_set: str, group: str | None = None):
         marks = [getattr(pytest.mark, case_set)]
         if c.group == "genome_nexus":
             marks.append(pytest.mark.genome_nexus)
-        if c.requires_args:
-            marks.append(pytest.mark.compact)
         params.append(pytest.param(c, id=c.id, marks=marks))
     return params
 

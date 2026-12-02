@@ -1,5 +1,4 @@
-"""Compact responses, paging and size cap (PR #4285). Each case names the tool arguments it needs
-in requires_args and is skipped when the server does not advertise them."""
+"""Compact responses, paging and the result size cap (from PR #4285)."""
 from __future__ import annotations
 
 import pytest

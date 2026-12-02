@@ -47,7 +47,7 @@ ASSERTIONS: dict[str, tuple[set[str], set[str]]] = {
 
 CASE_KEYS_REQUIRED = {"id", "family", "tool"}
 CASE_KEYS_OPTIONAL = {
-    "tags", "question", "source", "args", "expect", "rest", "ignore", "requires_args", "group", "note",
+    "tags", "question", "source", "args", "expect", "rest", "ignore", "mcp_omits", "group", "note",
 }
 GROUPS = {"required", "genome_nexus"}
 FILE_KEYS = {"schema_version", "case_set", "description", "demo_dump_sha256", "families", "cases"}
@@ -70,7 +70,7 @@ class Case:
     source: dict[str, Any] = field(default_factory=dict)
     rest: dict[str, Any] | None = None
     ignore: tuple[str, ...] = ()
-    requires_args: tuple[str, ...] = ()
+    mcp_omits: dict[str, Any] = field(default_factory=dict)
     group: str = "required"
     note: str | None = None
 
@@ -173,6 +173,12 @@ def _load_file(path: Path, seen: set[str]) -> tuple[list[Case], dict[str, Any]]:
         group = item.get("group", "required")
         if group not in GROUPS:
             _fail(where, f"group must be one of {sorted(GROUPS)}")
+        mcp_omits = item.get("mcp_omits", {})
+        if not isinstance(mcp_omits, dict) or not all(
+                isinstance(k, str) and (v is None or isinstance(v, (str, int, float, bool))) for k, v in mcp_omits.items()):
+            _fail(where, "mcp_omits must map item field names to the scalar value REST must hold")
+        if mcp_omits and rest is None:
+            _fail(where, "mcp_omits is only for parity cases (with rest)")
         source = item.get("source", {})
         if not isinstance(source, dict):
             _fail(where, "source must be a mapping of dump row references")
@@ -188,7 +194,7 @@ def _load_file(path: Path, seen: set[str]) -> tuple[list[Case], dict[str, Any]]:
             source=source,
             rest=rest,
             ignore=tuple(item.get("ignore", [])),
-            requires_args=tuple(item.get("requires_args", [])),
+            mcp_omits=mcp_omits,
             group=group,
             note=item.get("note"),
         ))
