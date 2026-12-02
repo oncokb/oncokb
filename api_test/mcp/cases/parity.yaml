@@ -1,0 +1,205 @@
+# Layer B: each case is one question asked through MCP tools/call and through the REST endpoint of
+# the same server (PR #4285 behavior: annotations are compact unless detail=full, gene lists are
+# paged, every result has provenance, and results are capped at 32 KB).
+# - Annotation cases pass detail=full. If the cap cut the answer, the reported cuts are checked
+#   against REST and applied to it, so the capped answer is compared with the matching REST prefix.
+# - Gene-list cases are walked page by page to the end and compared with the whole REST list.
+# - MCP-only fields (provenance, detail, truncation, per-gene genePage, the paging envelope) are
+#   taken off explicitly in bench/parity.py; lists are compared as multisets.
+# - test_compact_is_faithful_summary also checks each annotation case's compact default against REST.
+# group: genome_nexus cases resolve genomic/HGVS input through live Genome Nexus and are reported
+# separately, outside the required gate.
+schema_version: 1
+case_set: parity
+description: MCP vs REST parity on the same core instance
+demo_dump_sha256: e0ccfed5ff4092f7ec3a5978ef21c50edfc748753c3f0296c09bc5593bac924c
+families: [protein, structural_variant, cna, metadata, genomic]
+
+cases:
+  # ---------------------------------------------------------------- protein change
+  - id: parity.protein.braf-v600e
+    family: protein
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {hugoSymbol: BRAF, alteration: V600E}}
+  - id: parity.protein.braf-v600e-mel
+    family: protein
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, tumorType: MEL, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {hugoSymbol: BRAF, alteration: V600E, tumorType: MEL}}
+  - id: parity.protein.braf-v600e-coadread
+    family: protein
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, tumorType: COADREAD, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {hugoSymbol: BRAF, alteration: V600E, tumorType: COADREAD}}
+  - id: parity.protein.braf-entrez-grch38
+    family: protein
+    tool: annotate_mutations_byProteinChange
+    args: {entrezGeneId: 673, alteration: V600K, referenceGenome: GRCh38, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {entrezGeneId: 673, alteration: V600K, referenceGenome: GRCh38}}
+  - id: parity.protein.braf-v600w-uncurated-hotspot
+    family: protein
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600W, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {hugoSymbol: BRAF, alteration: V600W}}
+  - id: parity.protein.braf-d211n-absent
+    family: protein
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: D211N, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {hugoSymbol: BRAF, alteration: D211N}}
+  - id: parity.protein.ros1-g2032r-nsclc
+    family: protein
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: ROS1, alteration: G2032R, tumorType: NSCLC, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {hugoSymbol: ROS1, alteration: G2032R, tumorType: NSCLC}}
+  - id: parity.protein.ros1-n1461s-vus
+    family: protein
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: ROS1, alteration: N1461S, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {hugoSymbol: ROS1, alteration: N1461S}}
+  - id: parity.protein.tp53-r175h-amlmrc
+    family: protein
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: TP53, alteration: R175H, tumorType: AMLMRC, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {hugoSymbol: TP53, alteration: R175H, tumorType: AMLMRC}}
+  - id: parity.protein.tp53-y220c-solid
+    family: protein
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: TP53, alteration: Y220C, tumorType: BRCA, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {hugoSymbol: TP53, alteration: Y220C, tumorType: BRCA}}
+  - id: parity.protein.kras-uncurated-gene
+    family: protein
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: KRAS, alteration: G12D, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {hugoSymbol: KRAS, alteration: G12D}}
+
+  # ---------------------------------------------------------------- structural variants
+  - id: parity.sv.cd74-ros1-nsclc
+    family: structural_variant
+    tool: annotate_structuralVariants
+    args: {hugoSymbolA: CD74, hugoSymbolB: ROS1, structuralVariantType: FUSION, isFunctionalFusion: true, tumorType: NSCLC, detail: full}
+    rest:
+      path: /api/v1/annotate/structuralVariants
+      params: {hugoSymbolA: CD74, hugoSymbolB: ROS1, structuralVariantType: FUSION, isFunctionalFusion: true, tumorType: NSCLC}
+  - id: parity.sv.kiaa1549-braf
+    family: structural_variant
+    tool: annotate_structuralVariants
+    args: {hugoSymbolA: KIAA1549, hugoSymbolB: BRAF, structuralVariantType: FUSION, isFunctionalFusion: true, detail: full}
+    rest:
+      path: /api/v1/annotate/structuralVariants
+      params: {hugoSymbolA: KIAA1549, hugoSymbolB: BRAF, structuralVariantType: FUSION, isFunctionalFusion: true}
+  - id: parity.sv.default-not-functional
+    family: structural_variant
+    tool: annotate_structuralVariants
+    args: {hugoSymbolA: EZR, hugoSymbolB: ROS1, structuralVariantType: FUSION, detail: full}
+    rest:
+      path: /api/v1/annotate/structuralVariants
+      params: {hugoSymbolA: EZR, hugoSymbolB: ROS1, structuralVariantType: FUSION}
+
+  # ---------------------------------------------------------------- copy number
+  - id: parity.cna.braf-amplification
+    family: cna
+    tool: annotate_copyNumberAlterations
+    args: {hugoSymbol: BRAF, copyNameAlterationType: AMPLIFICATION, detail: full}
+    rest: {path: /api/v1/annotate/copyNumberAlterations, params: {hugoSymbol: BRAF, copyNameAlterationType: AMPLIFICATION}}
+  - id: parity.cna.tp53-deletion-aml
+    family: cna
+    tool: annotate_copyNumberAlterations
+    args: {hugoSymbol: TP53, copyNameAlterationType: DELETION, tumorType: AML, detail: full}
+    rest: {path: /api/v1/annotate/copyNumberAlterations, params: {hugoSymbol: TP53, copyNameAlterationType: DELETION, tumorType: AML}}
+  - id: parity.cna.ros1-amplification-nsclc
+    family: cna
+    tool: annotate_copyNumberAlterations
+    args: {hugoSymbol: ROS1, copyNameAlterationType: AMPLIFICATION, tumorType: NSCLC, detail: full}
+    rest: {path: /api/v1/annotate/copyNumberAlterations, params: {hugoSymbol: ROS1, copyNameAlterationType: AMPLIFICATION, tumorType: NSCLC}}
+
+  # ---------------------------------------------------------------- list / metadata
+  - id: parity.meta.info
+    family: metadata
+    tool: info
+    rest: {path: /api/v1/info}
+  - id: parity.meta.levels
+    family: metadata
+    tool: levels
+    rest: {path: /api/v1/levels}
+  - id: parity.meta.levels-sensitive
+    family: metadata
+    tool: levels_sensitive
+    rest: {path: /api/v1/levels/sensitive}
+  - id: parity.meta.levels-resistance
+    family: metadata
+    tool: levels_resistance
+    rest: {path: /api/v1/levels/resistance}
+  - id: parity.meta.levels-prognostic
+    family: metadata
+    tool: levels_prognostic
+    rest: {path: /api/v1/levels/prognostic}
+  - id: parity.meta.levels-diagnostic
+    family: metadata
+    tool: levels_diagnostic
+    rest: {path: /api/v1/levels/diagnostic}
+  - id: parity.meta.all-curated-genes
+    family: metadata
+    note: REST defaults includeEvidence to true; MCP defaults it to false, so the case asks for it.
+    tool: utils_allCuratedGenes
+    args: {includeEvidence: true, limit: 500}
+    rest: {path: /api/v1/utils/allCuratedGenes}
+  - id: parity.meta.all-curated-genes-no-evidence
+    family: metadata
+    note: >-
+      With includeEvidence=false MCP leaves summary and background out of each gene, while REST
+      returns them as empty strings. mcp_omits checks both (every MCP gene lacks the keys, every REST
+      gene has exactly "") before they are taken off REST for the comparison.
+    tool: utils_allCuratedGenes
+    args: {includeEvidence: false}
+    rest: {path: /api/v1/utils/allCuratedGenes, params: {includeEvidence: false}}
+    mcp_omits: {summary: "", background: ""}
+  - id: parity.meta.all-curated-genes-by-symbol
+    family: metadata
+    tool: utils_allCuratedGenes
+    args: {hugoSymbol: ROS1, includeEvidence: true}
+    rest: {path: /api/v1/utils/allCuratedGenes, params: {hugoSymbol: ROS1}}
+  - id: parity.meta.cancer-gene-list
+    family: metadata
+    note: 1032 genes; limit 500 pages are cut by the 32 KB cap, and the walk follows nextOffset.
+    tool: utils_cancerGeneList
+    args: {limit: 500}
+    rest: {path: /api/v1/utils/cancerGeneList}
+
+  # ---------------------------------------------------------------- genomic / HGVS (Genome Nexus)
+  - id: parity.gn.braf-genomic-change
+    family: genomic
+    group: genome_nexus
+    tool: annotate_mutations_byGenomicChange
+    args: {genomicLocation: "7,140453136,140453136,A,T", detail: full}
+    rest: {path: /api/v1/annotate/mutations/byGenomicChange, params: {genomicLocation: "7,140453136,140453136,A,T"}}
+  - id: parity.gn.braf-hgvsg
+    family: genomic
+    group: genome_nexus
+    tool: annotate_mutations_byHGVSg
+    args: {hgvsg: "7:g.140453136A>T", tumorType: MEL, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byHGVSg, params: {hgvsg: "7:g.140453136A>T", tumorType: MEL}}
+  - id: parity.gn.braf-hgvsc
+    family: genomic
+    group: genome_nexus
+    tool: annotate_mutations_byHGVSc
+    args: {hgvsc: "BRAF:c.1799T>A", detail: full}
+    rest: {path: /api/v1/annotate/mutations/byHGVSc, params: {hgvsc: "BRAF:c.1799T>A"}}
+  - id: parity.gn.tp53-germline-hgvsc
+    family: genomic
+    group: genome_nexus
+    tool: annotate_germline_mutations_byHGVSc
+    args: {hgvsc: "TP53:c.1000G>C", detail: full}
+    rest: {path: /api/v1/annotate/germline/mutations/byHGVSc, params: {hgvsc: "TP53:c.1000G>C"}}
+  - id: parity.gn.tp53-germline-genomic-change
+    family: genomic
+    group: genome_nexus
+    tool: annotate_germline_mutations_byGenomicChange
+    args: {genomicLocation: "17,7574027,7574027,C,G", detail: full}
+    rest: {path: /api/v1/annotate/germline/mutations/byGenomicChange, params: {genomicLocation: "17,7574027,7574027,C,G"}}
+  - id: parity.gn.tp53-germline-hgvsg
+    family: genomic
+    group: genome_nexus
+    tool: annotate_germline_mutations_byHGVSg
+    args: {hgvsg: "17:g.7574027C>G", detail: full}
+    rest: {path: /api/v1/annotate/germline/mutations/byHGVSg, params: {hgvsg: "17:g.7574027C>G"}}
