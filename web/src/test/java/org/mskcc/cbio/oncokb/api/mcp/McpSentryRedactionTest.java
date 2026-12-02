@@ -102,6 +102,33 @@ public class McpSentryRedactionTest {
         }
     }
 
+    /**
+     * Sentry.capture(Event) skips builder helpers, so a prebuilt event whose HTTP interface came
+     * from the original request must be dropped by the send check; one without the header is sent.
+     */
+    @Test
+    public void prebuiltEventCarryingTheHeaderIsNotSent() {
+        for (String name : new String[]{McpSettings.GATEWAY_TOKEN_HEADER, "x-oncokb-gateway-token", "X-ONCOKB-GATEWAY-TOKEN", "x-OnCoKb-GaTeWaY-tOkEn"}) {
+            sent.clear();
+            MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/mcp");
+            request.addHeader(name, SECRET);
+            Event event = new EventBuilder().withMessage("prebuilt")
+                .withSentryInterface(new HttpInterface(request)).build();
+            withRequest(request, () -> Sentry.capture(event));
+            Sentry.capture(event);
+            assertEquals(name, Collections.<Event>emptyList(), sent);
+        }
+
+        MockHttpServletRequest clean = new MockHttpServletRequest("POST", "/api/v1/info");
+        clean.addHeader("User-Agent", "bench");
+        Event withoutHeader = new EventBuilder().withMessage("prebuilt").withSentryInterface(new HttpInterface(clean)).build();
+        Sentry.capture(withoutHeader);
+        Event withoutHttp = new EventBuilder().withMessage("no http").build();
+        Sentry.capture(withoutHttp);
+        assertEquals(2, sent.size());
+        assertTrue(hasHeader(httpInterface(sent.get(0)).getHeaders(), "User-Agent"));
+    }
+
     @Test
     public void eventsWithoutTheHeaderKeepTheirHttpInterface() {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/info");
