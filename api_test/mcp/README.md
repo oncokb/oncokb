@@ -10,8 +10,8 @@ need no OncoKB token, LLM key or licensed data.
 | A, protocol | `tests/test_protocol.py` | SDK initialize/initialized, ping, tools/list contract, resources list/read, prompts list/get, tool error vs JSON-RPC error |
 | A, transport | `tests/test_transport.py` | Raw HTTP: JSON content type, 202 for notifications, 405 for GET/DELETE, version header/negotiation, Origin allowlist + CORS, 64 KiB body limit, batch/parse errors |
 | A, gold | `tests/test_gold.py` + `cases/gold.yaml` | Field-level facts from the demo dump (calls, levels, regimens, Dx/Px, CNA/SV, lists, boundaries) |
-| B, parity | `tests/test_parity.py` + `cases/parity.yaml` | MCP payload vs the REST body from the same server (protein, SV, CNA, list/metadata) |
-| compact | `tests/test_compact.py`, `tests/test_paging_walk.py` + `cases/compact.yaml` | PR #4285 compact output and paging. Skipped while the server doesn't advertise those tool arguments |
+| B, parity | `tests/test_parity.py` + `cases/parity.yaml` | MCP `detail=full` (and every page of a gene list) vs the REST body from the same server (protein, SV, CNA, list/metadata), plus a check that each compact default is a faithful summary of the same REST answer |
+| compact | `tests/test_compact.py`, `tests/test_paging_walk.py` + `cases/compact.yaml` | Compact annotation output, gene-list paging (walk through cap-cut pages) and the 32 KB result cap |
 | harness | `tests/test_harness.py` | Offline self-tests of the loader, the assertions and the parity diff |
 
 Cases that resolve genomic/HGVS input through live Genome Nexus are in the `genome_nexus` group.
@@ -55,7 +55,6 @@ assertion keys. Every case has an `id`, a `family` (declared in the file's `fami
 - `args`, `tags`, `question` and `note`
 - `source`: dump row references (A alteration, E evidence, C cancer type, T treatment, D drug)
 - `group`: `required` or `genome_nexus`
-- `requires_args`: tool arguments that must be advertised, otherwise the case is skipped
 - `rest`: `{path, params}`, for parity cases
 - `ignore`: dotted paths left out of parity
 
@@ -64,6 +63,25 @@ Assertion types: `equals`, `one_of`, `contains_text`, `matches`, `present`, `abs
 pairs and an exact `drugs` regimen set), and `tool_error`. A missing key, `null` and an empty
 collection are three different things. Paths are dotted, `""` is the payload root, and a mapping is
 compared by its keys in `includes`/`set_equals`.
+
+Every argument a case passes must be advertised by the tool in `tools/list`; otherwise the case
+fails (it is never skipped).
+
+## What MCP adds on top of REST (PR #4285)
+
+- Annotation tools return a compact summary by default (`detail: compact`, `mutationEffect` as the
+  known-effect string, null fields left out, the 5 most important treatments plus counts).
+  `detail: full` returns the REST body with `detail: "full"` added.
+- Gene-list tools return paged objects (`total`, `offset`, `limit`, `returned`, `hasMore`,
+  `nextOffset`, `genes`), each gene with a `genePage` link; `utils_allCuratedGenes` defaults
+  `includeEvidence` to false (REST: true) and then leaves `summary`/`background` out.
+- Every result has a `provenance` object (data version, citation, disclaimer, oncokb.org links).
+- Results are capped at 32 KB (`mcp.max_result_bytes`). A cut answer carries `truncation` with the
+  JSON pointer, original and returned size of every cut, and counts are recomputed after the cut.
+
+Gold cases that need regimens or Dx/Px rows ask for `detail: full` and assert `truncation` is absent,
+so a cap cut shows up as such. Parity takes exactly those MCP-only fields off (`bench/parity.py`); when
+the cap cut a full answer it verifies the reported cut against REST and compares the matching prefix.
 
 Rules for gold values:
 
@@ -94,3 +112,6 @@ recorded as a trend and never gated. An empty selection exits non-zero.
 - `test_transport.py::test_allowed_origin_single_cors_header` guards the duplicate
   `Access-Control-Allow-Origin` bug fixed in #4283 (the wildcard Tomcat `CorsFilter` used to add
   `*` after `McpOriginFilter` set the allowed origin).
+- A full BRAF V600E answer without a tumor type (~59 KB, 30 treatments) is cut to its first
+  treatments by the 32 KB cap. That is the documented cap behavior, reported in `truncation`
+  (`compact.cap.full-detail-reports-treatment-cut`); pass a tumor type or use the compact default.

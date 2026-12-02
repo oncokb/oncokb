@@ -47,7 +47,7 @@ ASSERTIONS: dict[str, tuple[set[str], set[str]]] = {
 
 CASE_KEYS_REQUIRED = {"id", "family", "tool"}
 CASE_KEYS_OPTIONAL = {
-    "tags", "question", "source", "args", "expect", "rest", "ignore", "requires_args", "group", "note",
+    "tags", "question", "source", "args", "expect", "rest", "ignore", "group", "note",
 }
 GROUPS = {"required", "genome_nexus"}
 FILE_KEYS = {"schema_version", "case_set", "description", "demo_dump_sha256", "families", "cases"}
@@ -70,7 +70,6 @@ class Case:
     source: dict[str, Any] = field(default_factory=dict)
     rest: dict[str, Any] | None = None
     ignore: tuple[str, ...] = ()
-    requires_args: tuple[str, ...] = ()
     group: str = "required"
     note: str | None = None
 
@@ -188,7 +187,6 @@ def _load_file(path: Path, seen: set[str]) -> tuple[list[Case], dict[str, Any]]:
             source=source,
             rest=rest,
             ignore=tuple(item.get("ignore", [])),
-            requires_args=tuple(item.get("requires_args", [])),
             group=group,
             note=item.get("note"),
         ))

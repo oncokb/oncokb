@@ -22,6 +22,6 @@ markers = [
     "gold: gold-value assertions against the demo dump",
     "parity: MCP vs REST parity on the same server",
     "genome_nexus: depends on live Genome Nexus; reported separately, not required",
-    "compact: needs detail/paging tool arguments (PR #4285); skipped when not advertised",
+    "compact: compact annotation output, gene-list paging and the result size cap",
     "harness: offline self-tests of the loader, assertions and parity diff",
 ]
