@@ -32,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * The MCP tools. There is one tool for each {@code @PublicApi} GET endpoint of the REST API
@@ -54,7 +55,15 @@ public class McpToolRegistry {
     private static final String GENOMIC_LOCATION = "Genomic location following TCGA MAF format. Example: 7,140453136,140453136,A,T";
     private static final String HGVSG = "HGVS genomic format following HGVS nomenclature. Example: 7:g.140453136A>T";
     private static final String HGVSC = "HGVS cDNA format following HGVS nomenclature. Example: EGFR:c.2369C>T";
-    private static final String VERSION = "The data version";
+    private static final String VERSION = "The data release version, for example v4.25 or v4.30_patch_1. Leave out for the currently loaded data.";
+    /**
+     * Accepted {@code version} values: OncoKB data release names as listed on the data download
+     * page and used as directory names under RELEASE/ in the data repository ({@code v1.8} ...
+     * {@code v7.8}, patch releases such as {@code v1.9_patch_1} and {@code v4.30_patch_1}), with
+     * the leading {@code v} optional. Anything else (path separators, dot segments, percent-encoding,
+     * whitespace) is refused before it can reach GitHub.
+     */
+    static final Pattern DATA_RELEASE_VERSION = Pattern.compile("v?\\d{1,3}(?:\\.\\d{1,3}){0,3}(?:_patch_\\d{1,3})?");
     private static final String DEFAULT_REFERENCE_GENOME = "GRCh37";
     // Name of the links object inside the provenance object. It is not a REST response field.
     static final String LINKS_FIELD = McpProvenance.LINKS_FIELD;
@@ -287,7 +296,7 @@ public class McpToolRegistry {
                 .integer("offset", PAGE_OFFSET, 0, 0, Integer.MAX_VALUE),
             args -> {
                 McpCompaction.GenePage page = genePage(args, false);
-                String version = args.string("version");
+                String version = dataReleaseVersion(args.string("version"));
                 ObjectNode result = McpCompaction.pageGenes(mapper.valueToTree(body(cancerGeneService.getCancerGeneList(version))), page,
                     gene -> gene.path("oncokbAnnotated").asBoolean(false));
                 return geneListProvenance(result, version, Collections.singletonMap("cancerGeneList", CANCER_GENES_PAGE));
@@ -306,7 +315,7 @@ public class McpToolRegistry {
             args -> {
                 boolean includeEvidence = args.bool("includeEvidence", false);
                 McpCompaction.GenePage page = genePage(args, includeEvidence);
-                String version = args.string("version");
+                String version = dataReleaseVersion(args.string("version"));
                 ObjectNode result = McpCompaction.pageGenes(mapper.valueToTree(body(cancerGeneService.getAllCuratedGenes(
                     version,
                     includeEvidence,
@@ -393,6 +402,22 @@ public class McpToolRegistry {
             }
         }
         return new McpCompaction.GenePage(args.stringList("hugoSymbols"), geneTypeNames, args.integer("limit"), args.integer("offset"), includeEvidence);
+    }
+
+    /**
+     * The gene-list tools' {@code version} argument, checked against
+     * {@link #DATA_RELEASE_VERSION}. Absent or blank means the loaded data (null); anything that
+     * is not a release name is a tool error that echoes only a sanitized, truncated value.
+     */
+    static String dataReleaseVersion(String version) throws McpToolException {
+        if (version == null || version.trim().isEmpty()) {
+            return null;
+        }
+        if (!DATA_RELEASE_VERSION.matcher(version).matches()) {
+            throw new McpToolException("Invalid version '" + McpText.echo(version)
+                + "'. Use a data release version such as v4.25 or v4.30_patch_1, or leave version out for the currently loaded data.");
+        }
+        return version;
     }
 
     /**

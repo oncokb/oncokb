@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -176,6 +177,51 @@ public class McpToolRegistryTest {
         assertEquals("v4.0", cancerGenes.lastVersion);
     }
 
+    /**
+     * The gene-list tools only pass data release names on to the service (and so to GitHub):
+     * path separators, dot segments, percent-encoding and anything else are tool errors that echo
+     * only a sanitized, truncated value, and the service is never called.
+     */
+    @Test
+    public void geneListVersionMustBeAReleaseName() throws Exception {
+        List<String> invalid = Arrays.asList("../RELEASE", "..", ".", "v4.25/..", "v4.25/../v4.24", "/v4.25", "v4.25/",
+            "v4.25%2F..", "%2e%2e", "v4..25", "v4.", ".4", "v4.25 ", " v4.25", "v4.25\n", "V4.25", "vv4.25", "v4.25_patch",
+            "v4.25_patch_", "v4.25_PATCH_1", "v4.25-beta", "latest", "v\u0663.1", "v1.2.3.4.5", "v1234.1", "v4.25\u0000",
+            "\u202ev4.25", "v4.25;rm", "v4.25?x=1", "v4.25#x", "v4.25\\..");
+        for (String tool : Arrays.asList("utils_cancerGeneList", "utils_allCuratedGenes")) {
+            for (String version : invalid) {
+                cancerGenes.calls = 0;
+                JsonNode result = call(tool, versionArgument(version));
+                String label = tool + " " + version;
+                assertTrue(label, result.get("isError").asBoolean());
+                assertEquals(label, 0, cancerGenes.calls);
+                String text = result.at("/content/0/text").asText();
+                assertTrue(label + " " + text, text.startsWith("Invalid version '"));
+                assertFalse(label + " " + text, text.contains("\n") || text.contains("\u0000") || text.contains("\u202e"));
+            }
+            JsonNode longValue = call(tool, versionArgument(repeat('9', 500)));
+            assertTrue(longValue.get("isError").asBoolean());
+            assertTrue(longValue.at("/content/0/text").asText().length() < 300);
+        }
+    }
+
+    @Test
+    public void geneListVersionAcceptsReleaseNamesAndTreatsBlankAsLatest() throws Exception {
+        for (String tool : Arrays.asList("utils_cancerGeneList", "utils_allCuratedGenes")) {
+            for (String version : Arrays.asList("v4.25", "4.25", "v1.9_patch_1", "v4.30_patch_1", "v7.8", "v1.10_patch_1", "v3.0")) {
+                JsonNode result = call(tool, versionArgument(version));
+                assertFalse(tool + " " + version, result.has("isError") && result.get("isError").asBoolean());
+                assertEquals(tool + " " + version, version, cancerGenes.lastVersion);
+            }
+            for (String blank : Arrays.asList("", "   ")) {
+                cancerGenes.lastVersion = "unset";
+                JsonNode result = call(tool, versionArgument(blank));
+                assertFalse(result.has("isError") && result.get("isError").asBoolean());
+                assertNull(cancerGenes.lastVersion);
+            }
+        }
+    }
+
     @Test
     public void curatedGenesLeaveEvidenceOutByDefault() throws Exception {
         JsonNode structured = call("utils_allCuratedGenes", "{\"hugoSymbols\":\"tp53\"}").get("structuredContent");
@@ -258,6 +304,7 @@ public class McpToolRegistryTest {
         @Override
         public ResponseEntity<List<CuratedGene>> getAllCuratedGenes(String version, Boolean includeEvidence, String hugoSymbol) {
             calls++;
+            lastVersion = version;
             lastIncludeEvidence = includeEvidence;
             List<CuratedGene> genes = new ArrayList<>();
             genes.add(curatedGene("BRAF", includeEvidence));
@@ -283,5 +330,17 @@ public class McpToolRegistryTest {
             }
             return gene;
         }
+    }
+
+    private static String versionArgument(String version) {
+        return new ObjectMapper().createObjectNode().put("version", version).toString();
+    }
+
+    private static String repeat(char c, int n) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            out.append(c);
+        }
+        return out.toString();
     }
 }
