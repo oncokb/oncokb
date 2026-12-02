@@ -33,7 +33,7 @@ final class McpArguments {
             while (names.hasNext()) {
                 String name = names.next();
                 if (!allowed.contains(name)) {
-                    throw new McpToolException("Unknown argument '" + name + "'. Valid arguments: " + (allowed.isEmpty() ? "none" : StringUtils.join(allowed, ", ")) + ".");
+                    throw new McpToolException("Unknown argument '" + McpText.echo(name) + "'. Valid arguments: " + (allowed.isEmpty() ? "none" : StringUtils.join(allowed, ", ")) + ".");
                 }
             }
         }
@@ -138,11 +138,44 @@ final class McpArguments {
         return result;
     }
 
+    /**
+     * Reads a list of strings given as a JSON array of strings or as a comma-separated string.
+     * Anything else (a number, boolean, null, object or array element, or a non-string scalar) is
+     * rejected rather than coerced. Blank items are dropped; a missing argument reads as null.
+     */
+    List<String> stringList(String name) throws McpToolException {
+        JsonNode value = value(name);
+        if (value == null) {
+            return null;
+        }
+        List<String> items = new ArrayList<>();
+        if (value.isArray()) {
+            for (int i = 0; i < value.size(); i++) {
+                JsonNode item = value.get(i);
+                if (!item.isTextual()) {
+                    throw new McpToolException("Argument '" + name + "' must be an array of strings; element " + i + " is " + jsonType(item) + ".");
+                }
+                items.add(item.asText());
+            }
+        } else if (value.isTextual()) {
+            items.addAll(Arrays.asList(value.asText().split(",")));
+        } else {
+            throw new McpToolException("Argument '" + name + "' must be an array of strings or a comma-separated string, not " + jsonType(value) + ".");
+        }
+        List<String> result = new ArrayList<>();
+        for (String item : items) {
+            if (!item.trim().isEmpty()) {
+                result.add(item.trim());
+            }
+        }
+        return result;
+    }
+
     private <E extends Enum<E>> E toEnum(String name, String text, Class<E> type) throws McpToolException {
         try {
             return Enum.valueOf(type, text);
         } catch (IllegalArgumentException e) {
-            throw new McpToolException("Invalid value '" + text + "' for argument '" + name + "'. Allowed values: " + StringUtils.join(type.getEnumConstants(), ", ") + ".");
+            throw new McpToolException("Invalid value '" + McpText.echo(text) + "' for argument '" + name + "'. Allowed values: " + StringUtils.join(type.getEnumConstants(), ", ") + ".");
         }
     }
 
@@ -151,11 +184,30 @@ final class McpArguments {
         return value == null || value.isNull() ? null : value;
     }
 
+    private static String jsonType(JsonNode node) {
+        if (node.isNull()) {
+            return "null";
+        }
+        if (node.isNumber()) {
+            return "a number";
+        }
+        if (node.isBoolean()) {
+            return "a boolean";
+        }
+        if (node.isArray()) {
+            return "an array";
+        }
+        if (node.isObject()) {
+            return "an object";
+        }
+        return "not a string";
+    }
+
     private static McpToolException missing(String name) {
         return new McpToolException("Missing required argument '" + name + "'.");
     }
 
     private static McpToolException invalid(String name, String text) {
-        return new McpToolException("Invalid value '" + text + "' for argument '" + name + "'.");
+        return new McpToolException("Invalid value '" + McpText.echo(text) + "' for argument '" + name + "'.");
     }
 }

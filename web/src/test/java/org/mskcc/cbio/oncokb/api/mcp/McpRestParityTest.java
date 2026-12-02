@@ -26,8 +26,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * Asserts that each MCP annotation tool returns exactly the REST GET endpoint's response body (plus
- * the MCP-only {@code oncokbLinks} object) for representative somatic mutation, copy number,
+ * Asserts that each MCP annotation tool, called with {@code detail=full}, returns exactly the REST GET
+ * endpoint's response body (plus the MCP-only {@code detail} marker and {@code provenance} object),
+ * and that the default compact result is the compaction of that same body, for representative
+ * somatic mutation, copy number,
  * structural variant and germline queries. Both sides run through MockMvc with the real
  * controllers and services, so this also covers the cancer hotspot annotation (hotspot flag and
  * hotspot-derived mutation effect, oncokb/oncokb#4141) that the shared services now produce.
@@ -81,6 +83,10 @@ public class McpRestParityTest {
         assertTrue(rest.get("geneExist").asBoolean());
         assertTrue(rest.get("hotspot").asBoolean());
         assertEquals("Oncogenic", rest.get("oncogenic").asText());
+        // The compact default is a small fraction of the full annotation (24-59 KB for BRAF V600E).
+        int compactBytes = MAPPER.writeValueAsBytes(callTool("annotate_mutations_byProteinChange",
+            "{\"hugoSymbol\":\"BRAF\",\"alteration\":\"V600E\",\"tumorType\":\"Melanoma\"}")).length;
+        assertTrue(compactBytes + " compact bytes", compactBytes * 4 < MAPPER.writeValueAsBytes(rest).length);
     }
 
     @Test
@@ -155,14 +161,32 @@ public class McpRestParityTest {
     }
 
     /**
-     * Calls the REST endpoint and the MCP tool, asserts the MCP structuredContent equals the REST
-     * body once the MCP-only link object is removed, and returns the REST body.
+     * Calls the REST endpoint and the MCP tool with detail=full and with the default compact
+     * detail. Asserts the full structuredContent equals the REST body once the MCP-only fields are
+     * removed (when it fits the result size cap), that the compact one is the compaction of the
+     * REST body, and returns the REST body.
      */
     private static JsonNode assertParity(MockHttpServletRequestBuilder restRequest, String tool, String arguments) throws Exception {
         MockHttpServletResponse restResponse = mvc.perform(restRequest.servletPath("/api/v1")).andReturn().getResponse();
         assertEquals(restResponse.getContentAsString(), 200, restResponse.getStatus());
         JsonNode rest = MAPPER.readTree(restResponse.getContentAsByteArray());
 
+        ObjectNode full = callTool(tool, arguments.replaceFirst("}$", ",\"detail\":\"full\"}"));
+        assertProvenance(full);
+        assertEquals("full", full.remove("detail").asText());
+        full.remove(McpProvenance.FIELD);
+        if (full.remove(McpResultCap.FIELD) == null) {
+            assertEquals(tool, rest, full);
+        }
+
+        ObjectNode compact = callTool(tool, arguments);
+        assertProvenance(compact);
+        compact.remove(McpProvenance.FIELD);
+        assertEquals(tool + " (compact)", McpCompaction.compactAnnotation(rest, McpCompaction.DEFAULT_TREATMENT_LIMIT), compact);
+        return rest;
+    }
+
+    private static ObjectNode callTool(String tool, String arguments) throws Exception {
         String body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool + "\",\"arguments\":" + arguments + "}}";
         MockHttpServletResponse mcpResponse = mvc.perform(post("/api/v1/mcp").servletPath("/api/v1")
             .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().getResponse();
@@ -170,11 +194,14 @@ public class McpRestParityTest {
         JsonNode result = MAPPER.readTree(mcpResponse.getContentAsByteArray()).get("result");
         assertFalse(result.toString(), result.get("isError").asBoolean());
         assertEquals("the payload is sent once", 1, result.get("content").size());
+        return (ObjectNode) result.get("structuredContent").deepCopy();
+    }
 
-        ObjectNode structured = (ObjectNode) result.get("structuredContent").deepCopy();
-        assertTrue("oncokbLinks is added to annotation results", structured.get(McpToolRegistry.LINKS_FIELD).isObject());
-        structured.remove(McpToolRegistry.LINKS_FIELD);
-        assertEquals(tool, rest, structured);
-        return rest;
+    private static void assertProvenance(JsonNode structured) {
+        JsonNode provenance = structured.get(McpProvenance.FIELD);
+        assertTrue("provenance is added to annotation results", provenance.isObject());
+        assertFalse(provenance.get("dataVersion").asText().isEmpty());
+        assertEquals(McpProvenance.CITATION, provenance.get("citation").asText());
+        assertEquals(McpProvenance.DISCLAIMER, provenance.get("disclaimer").asText());
     }
 }

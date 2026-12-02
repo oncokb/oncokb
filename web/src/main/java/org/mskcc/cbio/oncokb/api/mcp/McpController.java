@@ -51,7 +51,9 @@ import java.util.regex.Pattern;
  * counting are the gateway's job (oncokb-public), not this server's.
  * <p>
  * Tools come from {@link McpToolRegistry} and resources from {@link McpResourceRegistry}. Both call
- * the same services as the REST controllers, so results match the REST API.
+ * the same services as the REST controllers, so results match the REST API. The {@code initialize}
+ * result's {@code instructions} are the classpath file {@value McpMarkdown#SYSTEM_PROMPT}, and the
+ * prompt texts come from {@value McpMarkdown#PROMPT_PATH} (see {@link McpMarkdown}).
  */
 @Controller
 @Conditional(McpEnabledCondition.class)
@@ -66,20 +68,18 @@ public class McpController {
     private static final Pattern VERSION_FORMAT = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
     private static final Logger LOG = LoggerFactory.getLogger(McpController.class);
-    private static final String INSTRUCTIONS = "OncoKB is a precision oncology knowledge base. "
-        + "Read the guide resource oncokb://guides/overview before using the tools; it explains which tool to use for a question, "
-        + "somatic vs germline annotation, copy number and structural variants, and why tumor type matters. "
-        + "Call tools/list for the current tools; use the levels* tools and oncokb://guides/evidence-levels to interpret levels, "
-        + "and pass a tumor type when the question is about a specific indication. "
-        + "Answer only from what OncoKB returns and cite the data version. "
-        + "OncoKB content available through this MCP endpoint is for research use; clinical use of the data requires "
-        + "an applicable OncoKB license. Do not redistribute OncoKB content. Governing terms: https://www.oncokb.org/terms; "
-        + "licensing FAQ: https://faq.oncokb.org/licensing.";
 
     // Built the same way as Spring MVC's Jackson converter, so tool output matches REST responses.
     private final ObjectMapper mapper = Jackson2ObjectMapperBuilder.json().build();
 
     private int maxRequestBytes = McpSettings.maxRequestBytes();
+
+    private int maxResultBytes = McpSettings.maxResultBytes();
+
+    // Loaded once when the bean is created (only when mcp.enabled=true); a missing or blank file stops startup.
+    private final String instructions = McpMarkdown.require(McpMarkdown.SYSTEM_PROMPT, "system prompt");
+
+    private final McpPromptRegistry promptRegistry = McpPromptRegistry.load();
 
     @Autowired
     McpToolRegistry toolRegistry;
@@ -89,6 +89,10 @@ public class McpController {
 
     void setMaxRequestBytes(int maxRequestBytes) {
         this.maxRequestBytes = maxRequestBytes;
+    }
+
+    void setMaxResultBytes(int maxResultBytes) {
+        this.maxResultBytes = McpSettings.checkMaxResultBytes(maxResultBytes);
     }
 
     /** Direct calls (tests) without a servlet response: an alias then gets a plain 404 entity. */
@@ -311,7 +315,7 @@ public class McpController {
         serverInfo.put("title", "OncoKB");
         serverInfo.put("version", Constants.PUBLIC_API_VERSION);
 
-        result.put("instructions", INSTRUCTIONS);
+        result.put("instructions", instructions);
         return JsonRpc.result(mapper, id, result);
     }
 
@@ -338,7 +342,7 @@ public class McpController {
         String name = nameNode.asText();
         McpTool tool = toolRegistry.getTool(name);
         if (tool == null) {
-            return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Unknown tool: " + name);
+            return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Unknown tool: " + McpText.echo(name));
         }
         JsonNode argumentsNode = params.get("arguments");
         if (argumentsNode != null && !argumentsNode.isNull() && !argumentsNode.isObject()) {
@@ -349,19 +353,57 @@ public class McpController {
         ObjectNode result;
         try {
             McpArguments arguments = new McpArguments(argumentsNode, McpSchema.propertyNames(tool.inputSchema));
-            result = McpToolResult.success(mapper, mapper.valueToTree(tool.handler.call(arguments)));
+            result = McpToolResult.success(mapper, shapeResult(tool.handler.call(arguments)), maxResultBytes);
             LOG.info("MCP tools/call {} succeeded in {} ms", tool.name, System.currentTimeMillis() - start);
         } catch (McpToolException | ApiHttpErrorException e) {
             // Bad arguments, or a 4xx-style validation error from the shared REST service code. MCP
             // reports input validation failures as tool execution errors so the model can correct
             // itself, not as JSON-RPC protocol errors.
-            result = McpToolResult.error(mapper, e.getMessage());
+            result = errorResult(McpToolResult.ERROR_INVALID_REQUEST, e.getMessage());
             LOG.warn("MCP tools/call {} returned a tool error in {} ms: {}", tool.name, System.currentTimeMillis() - start, e.getMessage());
         } catch (Exception e) {
-            result = McpToolResult.error(mapper, "OncoKB failed to process this request. Please try again later.");
+            result = errorResult(McpToolResult.ERROR_INTERNAL, "OncoKB failed to process this request. Please try again later.");
             LOG.error("MCP tools/call {} failed in {} ms", tool.name, System.currentTimeMillis() - start, e);
         }
         return JsonRpc.result(mapper, id, result);
+    }
+
+    /**
+     * Turns a handler's return value into the payload sent to the client: always a JSON object
+     * (any other value is wrapped as {@code {"result": value}}), with provenance (see
+     * {@link McpProvenance}), cut to the result size cap (see {@link McpResultCap}).
+     */
+    private ObjectNode shapeResult(Object value) throws Exception {
+        JsonNode tree = mapper.valueToTree(value);
+        ObjectNode payload;
+        if (tree != null && tree.isObject()) {
+            payload = (ObjectNode) tree;
+        } else {
+            payload = mapper.createObjectNode();
+            payload.set("result", tree == null ? mapper.nullNode() : tree);
+        }
+        McpProvenance.apply(payload, toolRegistry.currentDataVersion());
+        return McpResultCap.apply(mapper, payload, maxResultBytes - McpToolResult.TEXT_RESERVE_BYTES, McpCompaction::reconcile);
+    }
+
+    private ObjectNode errorProvenance() {
+        return (ObjectNode) McpProvenance.apply(mapper.createObjectNode(), toolRegistry.currentDataVersion()).get(McpProvenance.FIELD);
+    }
+
+    /**
+     * An internal-error tool result. Building it must not fail the request, so if even the
+     * provenance cannot be built the result goes out without it.
+     */
+    private ObjectNode errorResult(String kind, String message) {
+        try {
+            return McpToolResult.error(mapper, kind, message, errorProvenance(), maxResultBytes);
+        } catch (Exception | LinkageError e) {
+            ObjectNode result = mapper.createObjectNode();
+            result.putArray("content").addObject().put("type", "text")
+                .put("text", McpText.truncateUtf8(message == null ? "" : message, McpToolResult.MAX_TEXT_BYTES, McpText.ELLIPSIS));
+            result.put("isError", true);
+            return result;
+        }
     }
 
     private ObjectNode listResources() {
@@ -406,7 +448,7 @@ public class McpController {
     private ObjectNode listPrompts() {
         ObjectNode result = mapper.createObjectNode();
         ArrayNode prompts = result.putArray("prompts");
-        for (McpPromptRegistry.Prompt prompt : McpPromptRegistry.getPrompts()) {
+        for (McpPromptRegistry.Prompt prompt : promptRegistry.getPrompts()) {
             ObjectNode node = prompts.addObject();
             node.put("name", prompt.name);
             node.put("title", prompt.title);
@@ -428,7 +470,7 @@ public class McpController {
             return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Invalid params: name must be a string.");
         }
         String name = nameNode.asText();
-        McpPromptRegistry.Prompt prompt = McpPromptRegistry.getPrompt(name);
+        McpPromptRegistry.Prompt prompt = promptRegistry.getPrompt(name);
         if (prompt == null) {
             return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Unknown prompt: " + name);
         }

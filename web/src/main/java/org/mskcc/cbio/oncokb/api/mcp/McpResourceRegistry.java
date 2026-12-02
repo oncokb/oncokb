@@ -6,14 +6,10 @@ import org.mskcc.cbio.oncokb.service.CancerGeneService;
 import org.mskcc.cbio.oncokb.util.LevelUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Conditional;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StreamUtils;
 
 import javax.annotation.PostConstruct;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -115,9 +111,7 @@ public class McpResourceRegistry {
     }
 
     static String readGuide(String fileName) throws IOException {
-        try (InputStream in = new ClassPathResource(GUIDE_PATH + fileName).getInputStream()) {
-            return StreamUtils.copyToString(in, StandardCharsets.UTF_8);
-        }
+        return McpMarkdown.read(GUIDE_PATH + fileName);
     }
 
     List<Resource> getResources() {

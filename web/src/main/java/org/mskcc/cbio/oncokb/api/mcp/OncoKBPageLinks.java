@@ -77,6 +77,14 @@ final class OncoKBPageLinks {
     }
 
     /**
+     * The gene page for a symbol taken from OncoKB data (e.g. a gene list entry), without looking
+     * the gene up: https://www.oncokb.org/gene/{hugoSymbol}. Null for a blank symbol.
+     */
+    static String genePage(String hugoSymbol) {
+        return StringUtils.isBlank(hugoSymbol) ? null : BASE_URL + "/gene/" + segment(hugoSymbol.trim());
+    }
+
+    /**
      * Resolves the queried tumor type to the name the website uses in cancer type URLs. Matches an
      * OncoTree code first, then a subtype name, then a main type name, the same order
      * {@link TumorTypeUtils#findRelevantTumorTypes(String)} uses to interpret the query.
