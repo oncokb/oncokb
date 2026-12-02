@@ -43,6 +43,22 @@ final class McpArguments {
         return string(name, null);
     }
 
+    /**
+     * An argument that, when given at all, must be a JSON string: null only when the argument is
+     * omitted. Unlike {@link #string}, an explicit JSON null, a number or a boolean is an error
+     * rather than read as absent or coerced to text.
+     */
+    String strictString(String name) throws McpToolException {
+        JsonNode value = arguments == null ? null : arguments.get(name);
+        if (value == null) {
+            return null;
+        }
+        if (!value.isTextual()) {
+            throw new McpToolException("Argument '" + name + "' must be a string, not " + jsonType(value) + ".");
+        }
+        return value.textValue();
+    }
+
     String string(String name, String defaultValue) throws McpToolException {
         JsonNode value = value(name);
         if (value == null) {

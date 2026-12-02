@@ -206,18 +206,39 @@ public class McpToolRegistryTest {
     }
 
     @Test
-    public void geneListVersionAcceptsReleaseNamesAndTreatsBlankAsLatest() throws Exception {
+    public void geneListVersionAcceptsReleaseNamesAndOnlyOmissionMeansLatest() throws Exception {
         for (String tool : Arrays.asList("utils_cancerGeneList", "utils_allCuratedGenes")) {
             for (String version : Arrays.asList("v4.25", "4.25", "v1.9_patch_1", "v4.30_patch_1", "v7.8", "v1.10_patch_1", "v3.0")) {
                 JsonNode result = call(tool, versionArgument(version));
                 assertFalse(tool + " " + version, result.has("isError") && result.get("isError").asBoolean());
                 assertEquals(tool + " " + version, version, cancerGenes.lastVersion);
             }
-            for (String blank : Arrays.asList("", "   ")) {
-                cancerGenes.lastVersion = "unset";
+            cancerGenes.lastVersion = "unset";
+            JsonNode omitted = call(tool, "{}");
+            assertFalse(omitted.has("isError") && omitted.get("isError").asBoolean());
+            assertNull(cancerGenes.lastVersion);
+        }
+    }
+
+    /** A supplied version must be a JSON string that fully matches: empty, blank and non-strings are errors. */
+    @Test
+    public void geneListVersionRejectsEmptyBlankAndNonStrings() throws Exception {
+        for (String tool : Arrays.asList("utils_cancerGeneList", "utils_allCuratedGenes")) {
+            for (String blank : Arrays.asList("", " ", "   ", "\t")) {
+                cancerGenes.calls = 0;
                 JsonNode result = call(tool, versionArgument(blank));
-                assertFalse(result.has("isError") && result.get("isError").asBoolean());
-                assertNull(cancerGenes.lastVersion);
+                assertTrue(tool + " '" + blank + "'", result.get("isError").asBoolean());
+                assertTrue(result.at("/content/0/text").asText().startsWith("Invalid version '"));
+                assertEquals(0, cancerGenes.calls);
+            }
+            for (String json : Arrays.asList("4.25", "4", "425e-2", "true", "null", "[\"v4.25\"]", "{\"v\":\"v4.25\"}")) {
+                cancerGenes.calls = 0;
+                JsonNode result = call(tool, "{\"version\":" + json + "}");
+                String label = tool + " " + json;
+                assertTrue(label, result.get("isError").asBoolean());
+                assertTrue(label + " " + result.at("/content/0/text").asText(),
+                    result.at("/content/0/text").asText().startsWith("Argument 'version' must be a string, not "));
+                assertEquals(label, 0, cancerGenes.calls);
             }
         }
     }

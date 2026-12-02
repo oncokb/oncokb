@@ -55,7 +55,7 @@ public class McpToolRegistry {
     private static final String GENOMIC_LOCATION = "Genomic location following TCGA MAF format. Example: 7,140453136,140453136,A,T";
     private static final String HGVSG = "HGVS genomic format following HGVS nomenclature. Example: 7:g.140453136A>T";
     private static final String HGVSC = "HGVS cDNA format following HGVS nomenclature. Example: EGFR:c.2369C>T";
-    private static final String VERSION = "The data release version, for example v4.25 or v4.30_patch_1. Leave out for the currently loaded data.";
+    private static final String VERSION = "The data release version as a string, for example v4.25 or v4.30_patch_1. Omit it for the currently loaded data.";
     /**
      * Accepted {@code version} values: OncoKB data release names as listed on the data download
      * page and used as directory names under RELEASE/ in the data repository ({@code v1.8} ...
@@ -296,7 +296,7 @@ public class McpToolRegistry {
                 .integer("offset", PAGE_OFFSET, 0, 0, Integer.MAX_VALUE),
             args -> {
                 McpCompaction.GenePage page = genePage(args, false);
-                String version = dataReleaseVersion(args.string("version"));
+                String version = dataReleaseVersion(args.strictString("version"));
                 ObjectNode result = McpCompaction.pageGenes(mapper.valueToTree(body(cancerGeneService.getCancerGeneList(version))), page,
                     gene -> gene.path("oncokbAnnotated").asBoolean(false));
                 return geneListProvenance(result, version, Collections.singletonMap("cancerGeneList", CANCER_GENES_PAGE));
@@ -315,7 +315,7 @@ public class McpToolRegistry {
             args -> {
                 boolean includeEvidence = args.bool("includeEvidence", false);
                 McpCompaction.GenePage page = genePage(args, includeEvidence);
-                String version = dataReleaseVersion(args.string("version"));
+                String version = dataReleaseVersion(args.strictString("version"));
                 ObjectNode result = McpCompaction.pageGenes(mapper.valueToTree(body(cancerGeneService.getAllCuratedGenes(
                     version,
                     includeEvidence,
@@ -406,16 +406,17 @@ public class McpToolRegistry {
 
     /**
      * The gene-list tools' {@code version} argument, checked against
-     * {@link #DATA_RELEASE_VERSION}. Absent or blank means the loaded data (null); anything that
-     * is not a release name is a tool error that echoes only a sanitized, truncated value.
+     * {@link #DATA_RELEASE_VERSION}. Only an omitted argument (null here) means the loaded data;
+     * any supplied value, including an empty or blank string, must fully match, or it is a tool
+     * error that echoes only a sanitized, truncated value.
      */
     static String dataReleaseVersion(String version) throws McpToolException {
-        if (version == null || version.trim().isEmpty()) {
+        if (version == null) {
             return null;
         }
         if (!DATA_RELEASE_VERSION.matcher(version).matches()) {
             throw new McpToolException("Invalid version '" + McpText.echo(version)
-                + "'. Use a data release version such as v4.25 or v4.30_patch_1, or leave version out for the currently loaded data.");
+                + "'. Use a data release version such as v4.25 or v4.30_patch_1, or omit version for the currently loaded data.");
         }
         return version;
     }
