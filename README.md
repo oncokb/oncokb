@@ -71,7 +71,7 @@ The enterprise build contains a [Model Context Protocol](https://modelcontextpro
 | Property | Default | Meaning |
 | --- | --- | --- |
 | `mcp.enabled` | `false` | Set to `true` to register the endpoint. Only enable it on the gateway-fronted deployment; authentication, rate limiting and usage counting are done by the gateway. |
-| `mcp.gateway_secret` | _(none)_ | Shared secret the oncokb-public gateway sends in the `X-OncoKB-Gateway-Token` header. Required when `mcp.enabled=true`: unset, blank, shorter than 32 characters, or containing anything but visible ASCII stops startup (the error names the property, never the value). Every request to `/api/v1/mcp`, any method, without exactly one matching header gets 403 with a JSON-RPC error (`id: null`) and no CORS headers. Compared in constant time and never logged. Set it from a secret (e.g. `-Dmcp.gateway_secret=...` in the manifest args, value from a k8s Secret), identical to the gateway's. Not read when MCP is off. |
+| `mcp.gateway_secret` | _(none)_ | Shared secret the oncokb-public gateway sends in the `X-OncoKB-Gateway-Token` header. Required when `mcp.enabled=true`: unset, blank, shorter than 32 characters, or containing anything but visible ASCII (or a comma) stops startup (the error names the property, never the value). Every request to `/api/v1/mcp`, any method, without exactly one matching header gets 403 with a JSON-RPC error (`id: null`) and no CORS headers. Compared in constant time and never logged. Set it from a secret (e.g. `-Dmcp.gateway_secret=...` in the manifest args, value from a k8s Secret), identical to the gateway's. Not read when MCP is off. |
 | `mcp.allowed_origins` | _(empty)_ | Comma-separated browser origins allowed to call the endpoint, each exactly a concrete `http(s)://host[:port]` (no trailing slash or path, port 1-65535); `*`, other wildcards and malformed entries fail startup. Requests without an `Origin` header are allowed; any other `Origin`, repeated `Origin` headers or a comma-joined value get 403. |
 | `mcp.max_request_bytes` | `65536` | Largest accepted request body; larger requests get 413. |
 | `mcp.max_result_bytes` | `32768` | Largest serialized tool result, error results included; values below `4096` stop startup. Larger results are cut deterministically (trailing array elements, then long strings) and carry a `truncation` object listing every cut; counts, `hasMore` and `nextOffset` are recomputed from what is left, so nothing is dropped silently. |
@@ -79,7 +79,7 @@ The enterprise build contains a [Model Context Protocol](https://modelcontextpro
 Properties can be set in `config.properties` or as JVM system properties (e.g. `-Dmcp.enabled=true`).
 Request and response bodies on `/api/v1/mcp` are never logged, even with `org.mskcc` at DEBUG; only
 the method, path and status lines are. The gene-list tools' `version` argument accepts only data
-release names (`v4.25`, `v4.30_patch_1`); archived release files are cached in memory by
+release names (`v4.25`, `v4.30_patch_1`), given as a JSON string; only omitting it selects the loaded data; archived release files are cached in memory by
 (version, file name).
 The `public-api` build never includes the MCP endpoint, regardless of these properties.
 
