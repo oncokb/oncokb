@@ -226,7 +226,7 @@ def _gene(symbol, annotated=True):
 def _page(offset, genes, total, limit=2, has_more=None, **extra):
     has_more = offset + len(genes) < total if has_more is None else has_more
     page = {"total": total, "totalUnfiltered": total, "offset": offset, "limit": limit, "returned": len(genes),
-            "hasMore": has_more, "genes": [{**g, **({"genePage": gene_page_link(g["hugoSymbol"])}
+            "hasMore": has_more, "evidenceIncluded": False, "genes": [{**g, **({"genePage": gene_page_link(g["hugoSymbol"])}
                                                     if g.get("oncokbAnnotated") else {})} for g in genes]}
     if has_more and genes:
         page["nextOffset"] = offset + len(genes)
@@ -254,7 +254,7 @@ def _legacy_walk_problems(pages):
 def test_fix3_every_gene_page_is_checked():
     rest = [_gene("A"), _gene("B"), _gene("C", annotated=False)]
     good = [(0, _page(0, rest[:2], 3)), (2, _page(2, rest[2:], 3))]
-    genes, problems = check_gene_pages(good, rest, 2, links_only_annotated=True)
+    genes, problems = check_gene_pages(good, rest, 2, links_only_annotated=True, evidence_included=False)
     assert problems == [] and genes == rest
     bad_cases = {
         "hasMore missing": [(0, _page(0, rest[:2], 3)), (2, {k: v for k, v in _page(2, rest[2:], 3).items() if k != "hasMore"})],
@@ -266,16 +266,16 @@ def test_fix3_every_gene_page_is_checked():
     }
     for name, pages in bad_cases.items():
         assert _legacy_walk_problems(pages) == [], f"old walk should have accepted: {name}"
-        assert check_gene_pages(pages, rest, 2, links_only_annotated=True)[1], f"new check must reject: {name}"
+        assert check_gene_pages(pages, rest, 2, links_only_annotated=True, evidence_included=False)[1], f"new check must reject: {name}"
     # A cut page: its /genes cut must match the REST window (originalCount) and keep its prefix.
     cut_page = _page(0, rest[:1], 3, limit=2, suggestedLimit=1,
                      truncation={"truncated": True, "cuts": {"/genes": {"originalCount": 2, "returnedCount": 1}}})
     pages = [(0, cut_page), (1, _page(1, rest[1:], 3, limit=2))]
-    assert check_gene_pages(pages, rest, 2, links_only_annotated=True)[1] == []
+    assert check_gene_pages(pages, rest, 2, links_only_annotated=True, evidence_included=False)[1] == []
     lying = [(0, {**cut_page, "truncation": {"truncated": True, "cuts": {"/genes": {"originalCount": 7, "returnedCount": 1}}}}),
              (1, _page(1, rest[1:], 3, limit=2))]
     assert _legacy_walk_problems(lying) == []
-    assert any("originalCount 7 != REST 2" in p for p in check_gene_pages(lying, rest, 2, links_only_annotated=True)[1])
+    assert any("originalCount 7 != REST 2" in p for p in check_gene_pages(lying, rest, 2, links_only_annotated=True, evidence_included=False)[1])
 
 
 def _legacy_compact_problems(compact, rest):

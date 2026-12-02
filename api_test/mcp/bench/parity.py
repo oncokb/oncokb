@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from urllib.parse import quote
 from typing import Any
 
@@ -64,33 +65,81 @@ def check_provenance(payload: Any, data_version: str | None) -> list[str]:
     return problems
 
 
-def _pointer(parts: str) -> list[str]:
-    return [p.replace("~1", "/").replace("~0", "~") for p in parts.split("/")[1:]]
+_INDEX = re.compile(r"0|[1-9][0-9]*")
+
+
+def parse_pointer(pointer: Any) -> list[str] | None:
+    """The reference tokens of an RFC 6901 JSON pointer, or None when it is malformed: it must be a
+    string starting with "/", and "~" may only appear as the escapes ~0 and ~1. The root pointer ""
+    is rejected too, since the cap never cuts the whole result."""
+    if not isinstance(pointer, str) or not pointer.startswith("/"):
+        return None
+    tokens = []
+    for raw in pointer.split("/")[1:]:
+        if re.search(r"~(?![01])", raw):
+            return None
+        tokens.append(raw.replace("~1", "/").replace("~0", "~"))
+    return tokens
 
 
 def _count(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _resolve(node: Any, parts: list[str]) -> tuple[Any, Any, bool]:
-    """(parent, node, found) for a JSON pointer split into parts."""
-    parent = None
-    try:
-        for part in parts:
-            parent = node
-            node = node[int(part)] if isinstance(node, list) else node[part]
-    except (KeyError, IndexError, ValueError, TypeError):
-        return None, None, False
-    return parent, node, True
+def _resolve(node: Any, tokens: list[str]) -> tuple[Any, Any, Any, bool]:
+    """(parent, key, node, found) for parsed pointer tokens. An array index must be canonical
+    decimal (no sign, no leading zero, no "-") and in range; an object member must exist."""
+    parent, key = None, None
+    for token in tokens:
+        if isinstance(node, list):
+            if not _INDEX.fullmatch(token) or int(token) >= len(node):
+                return None, None, None, False
+            parent, key, node = node, int(token), node[int(token)]
+        elif isinstance(node, dict):
+            if token not in node:
+                return None, None, None, False
+            parent, key, node = node, token, node[token]
+        else:
+            return None, None, None, False
+    return parent, key, node, True
+
+
+# ------------------------------------------------------------------ strings as Java sees them
+# McpResultCap counts string sizes with String.length() (UTF-16 code units) and keeps
+# McpText.prefix(value, n): at most n units, backing up one unit rather than end between the high
+# and low half of a surrogate pair.
+
+def _units(value: str) -> bytes:
+    return value.encode("utf-16-le", "surrogatepass")
+
+
+def utf16_length(value: str) -> int:
+    return len(_units(value)) // 2
+
+
+def _splits_surrogate_pair(value: str, keep: int) -> bool:
+    units = _units(value)
+    if not 0 < keep < len(units) // 2:
+        return False
+    last = int.from_bytes(units[2 * keep - 2:2 * keep], "little")
+    following = int.from_bytes(units[2 * keep:2 * keep + 2], "little")
+    return 0xD800 <= last <= 0xDBFF and 0xDC00 <= following <= 0xDFFF
+
+
+def utf16_prefix(value: str, keep: int) -> str:
+    """The first ``keep`` UTF-16 code units of ``value`` (``keep`` must not split a pair)."""
+    return _units(value)[:2 * keep].decode("utf-16-le", "surrogatepass")
 
 
 def apply_cuts(rest: Any, truncation: dict[str, Any], mcp: Any = None) -> tuple[Any, list[str]]:
     """Applies the cap's reported cuts to a copy of the REST body and returns it with every problem
-    found. Each cut record must hold non-negative integer counts with returned <= original, and its
-    original size must be what REST actually has. When ``mcp`` (the MCP payload, already normalized
-    to the REST item shape) is given, every cut value in it must equal the kept part of REST in
-    order: an array is the first ``returnedCount`` REST items, a string the first
-    ``returnedChars`` characters plus the marker."""
+    found. Each cut is keyed by a well-formed RFC 6901 pointer that resolves in REST; its record
+    must hold non-negative integer counts with returned <= original, and its original size must be
+    what REST actually has (array items, or UTF-16 code units for a string, as Java counts them). A
+    string cut must not end inside a surrogate pair. When ``mcp`` (the MCP payload, already
+    normalized to the REST item shape) is given, every cut value in it must equal the kept part of
+    REST in order: an array is the first ``returnedCount`` REST items, a string the first
+    ``returnedChars`` UTF-16 code units plus the marker."""
     rest = copy.deepcopy(rest)
     problems = []
     if truncation.get("truncated") is not True:
@@ -101,18 +150,23 @@ def apply_cuts(rest: Any, truncation: dict[str, Any], mcp: Any = None) -> tuple[
     applied = []
     # Pass 1, in the order the cap made the cuts: validate each record and apply it to REST.
     for pointer, record in cuts.items():
-        parts = _pointer(pointer)
-        parent, node, found = _resolve(rest, parts)
-        if not found or parent is None:
+        tokens = parse_pointer(pointer)
+        if tokens is None:
+            problems.append(f"cut {pointer!r} is not a valid JSON pointer")
+            continue
+        parent, key, node, found = _resolve(rest, tokens)
+        if not found:
             problems.append(f"cut {pointer} does not exist in REST")
             continue
-        key = int(parts[-1]) if isinstance(parent, list) else parts[-1]
+        if not isinstance(record, dict):
+            problems.append(f"cut {pointer}: the record is not an object")
+            continue
         if isinstance(node, list):
             original, returned = record.get("originalCount"), record.get("returnedCount")
-            unit = "Count"
+            unit, size = "Count", len(node)
         elif isinstance(node, str):
             original, returned = record.get("originalChars"), record.get("returnedChars")
-            unit = "Chars"
+            unit, size = "Chars", utf16_length(node)
         else:
             problems.append(f"cut {pointer} points at a {type(node).__name__} in REST")
             continue
@@ -120,16 +174,22 @@ def apply_cuts(rest: Any, truncation: dict[str, Any], mcp: Any = None) -> tuple[
             problems.append(f"cut {pointer}: original{unit} {original!r} / returned{unit} {returned!r} must be "
                             f"non-negative integers with returned <= original")
             continue
-        if original != len(node):
-            problems.append(f"cut {pointer}: original{unit} {original} != REST {len(node)}")
+        if original != size:
+            problems.append(f"cut {pointer}: original{unit} {original} != REST {size}")
             continue
-        parent[key] = node[:returned] if isinstance(node, list) else node[:returned] + STRING_MARKER
-        applied.append((pointer, parts))
+        if isinstance(node, list):
+            parent[key] = node[:returned]
+        elif _splits_surrogate_pair(node, returned):
+            problems.append(f"cut {pointer}: returnedChars {returned} ends inside a surrogate pair")
+            continue
+        else:
+            parent[key] = utf16_prefix(node, returned) + STRING_MARKER
+        applied.append((pointer, tokens))
     # Pass 2, after all cuts: what MCP kept must be exactly the kept part of REST, in order.
     if mcp is not None:
-        for pointer, parts in applied:
-            _, want, _ = _resolve(rest, parts)
-            _, got, found = _resolve(mcp, parts)
+        for pointer, tokens in applied:
+            _, _, want, _ = _resolve(rest, tokens)
+            _, _, got, found = _resolve(mcp, tokens)
             if not found:
                 problems.append(f"cut {pointer} does not exist in the MCP result")
             elif got != want:
@@ -171,15 +231,18 @@ def check_omitted(rest_items: list[Any], mcp_items: list[Any], omitted: dict[str
 
 def gene_page_link(hugo_symbol: str) -> str:
     """oncokb.org gene page link as core builds it (Spring encodePathSegment)."""
-    return ONCOKB_PREFIX + "gene/" + quote(hugo_symbol.strip(), safe="!$&'()*+,;=:@-._~")
+    return ONCOKB_PREFIX + "gene/" + quote(hugo_symbol.strip(_JAVA_TRIM), safe="!$&'()*+,;=:@-._~")
 
 
 def check_gene_pages(pages: list[tuple[int, Any]], rest_items: list[Any], limit: int,
-                     links_only_annotated: bool, filtered: bool = False) -> tuple[list[Any], list[str]]:
+                     links_only_annotated: bool, evidence_included: bool,
+                     filtered: bool = False) -> tuple[list[Any], list[str]]:
     """Checks every page of a gene-list walk against the REST list (already normalized with
     check_omitted). ``pages`` is [(requested offset, page payload)] in walk order. Each page must have
-    a complete, consistent envelope, a correct genePage on every gene (only on oncokbAnnotated genes
-    when ``links_only_annotated``), and genes equal, in order, to the REST window at its offset; a
+    a complete, consistent envelope (including ``evidenceIncluded`` equal to what was requested), a
+    correct genePage on every gene that gets one (only oncokbAnnotated genes when
+    ``links_only_annotated``) and no genePage key at all, not even null, on any other gene, and genes
+    equal, in order, to the REST window at its offset; a
     page the cap cut must report the cut of that window. Returns (all genes without genePage,
     problems)."""
     problems: list[str] = []
@@ -202,16 +265,24 @@ def check_gene_pages(pages: list[tuple[int, Any]], rest_items: list[Any], limit:
         for key, want in (("offset", offset), ("limit", limit), ("total", total), ("returned", len(genes))):
             if page.get(key) != want or isinstance(page.get(key), bool):
                 problems.append(f"{where}: {key} {page.get(key)!r} != {want!r}")
+        if page.get("evidenceIncluded") is not evidence_included:
+            problems.append(f"{where}: evidenceIncluded {page.get('evidenceIncluded', '<missing>')!r} != "
+                            f"{evidence_included!r} requested")
         if not filtered and page.get("totalUnfiltered") != total:
             problems.append(f"{where}: totalUnfiltered {page.get('totalUnfiltered')!r} != REST {total}")
         stripped = []
         for gene in genes:
             gene = dict(gene)
+            has_link = "genePage" in gene
             link = gene.pop("genePage", None)
-            want = gene_page_link(gene.get("hugoSymbol", "")) if (
-                not links_only_annotated or gene.get("oncokbAnnotated") is True) else None
-            if link != want:
-                problems.append(f"{where}: gene {gene.get('hugoSymbol')} genePage {link!r} != {want!r}")
+            if not links_only_annotated or gene.get("oncokbAnnotated") is True:
+                want = gene_page_link(gene.get("hugoSymbol", ""))
+                if not has_link or link != want:
+                    problems.append(f"{where}: gene {gene.get('hugoSymbol')} genePage "
+                                    f"{link if has_link else '<missing>'!r} != {want!r}")
+            elif has_link:
+                problems.append(f"{where}: gene {gene.get('hugoSymbol')} has genePage {link!r}; "
+                                f"the key must be absent")
             stripped.append(gene)
         window = {"genes": rest_items[offset:offset + limit]}
         if TRUNCATION in page:
@@ -313,9 +384,48 @@ _COMPACT_KEYS = set(_COMPACT_SCALARS) | set(_COMPACT_COUNTS) | {
     "detail", "query", "mutationEffect", "genomicIndicators", "treatments", PROVENANCE}
 
 
+# Core's compaction (McpCompaction) reads REST values with two helpers, mirrored here exactly:
+# - text(node): null for a missing, null or non-scalar node, else the value's text with Java
+#   String.trim() applied (which strips only chars <= U+0020), and null when that is empty
+# - copyIfPresent: copies the value unchanged unless it is missing, null, or a string that is
+#   empty after String.trim()
+
+_JAVA_TRIM = "".join(chr(c) for c in range(0x21))
+_SENSITIVE_LEVELS = {"LEVEL_1", "LEVEL_2", "LEVEL_3A", "LEVEL_3B", "LEVEL_4"}   # LevelUtils
+_RESISTANCE_LEVELS = {"LEVEL_R1", "LEVEL_R2"}
+
+
+def _java_text(value: Any) -> str | None:
+    if value is None or isinstance(value, (dict, list)):
+        return None
+    if isinstance(value, bool):
+        value = "true" if value else "false"
+    return str(value).strip(_JAVA_TRIM) or None
+
+
 def _blank(value: Any) -> bool:
-    """What core's compaction leaves out: a missing or null value, or a blank string."""
-    return value is None or (isinstance(value, str) and not value.strip())
+    """What copyIfPresent leaves out: a missing or null value, or a string blank after trim()."""
+    return value is None or (isinstance(value, str) and not value.strip(_JAVA_TRIM))
+
+
+def _evidence_direction(level: Any) -> str | None:
+    level = _java_text(level)
+    if level in _RESISTANCE_LEVELS:
+        return "resistance"
+    if level in _SENSITIVE_LEVELS:
+        return "sensitivity"
+    return None
+
+
+def compact_genomic_indicators(rest: dict[str, Any]) -> list[str] | None:
+    """McpCompaction: a non-empty REST genomicIndicators array becomes the list of text(name) values
+    that are not null (trimmed; possibly an empty list when every name is blank); a missing,
+    non-array or empty REST array leaves the field out (None)."""
+    indicators = rest.get("genomicIndicators")
+    if not isinstance(indicators, list) or not indicators:
+        return None
+    names = [_java_text(i.get("name")) if isinstance(i, dict) else None for i in indicators]
+    return [n for n in names if n is not None]
 
 
 def _check_field(problems: list[str], name: str, compact: dict[str, Any], key: str, want: Any) -> None:
@@ -328,23 +438,33 @@ def _check_field(problems: list[str], name: str, compact: dict[str, Any], key: s
         problems.append(f"{name}: compact {compact[key]!r} != REST {want!r}")
 
 
-def _cancer_type_name(ct: dict[str, Any]) -> str | None:
-    for value in (ct.get("name"), ct.get("subtype")):
-        if isinstance(value, str) and value.strip():
-            return value
-    main = ct.get("mainType")
-    return main.get("name") if isinstance(main, dict) else main
+def _cancer_type_name(ct: Any) -> str | None:
+    """McpCompaction.cancerTypeName: text(name), else text(subtype), else the main type's name."""
+    if not isinstance(ct, dict):
+        return None
+    name = _java_text(ct.get("name")) or _java_text(ct.get("subtype"))
+    if name is None:
+        main = ct.get("mainType")
+        name = _java_text(main.get("name")) if isinstance(main, dict) else _java_text(main)
+    return name
 
 
 def _compact_treatment(t: dict[str, Any]) -> dict[str, Any]:
-    level = t.get("level")
-    out = {"drugs": " + ".join(d["drugName"] for d in t.get("drugs", [])),
-           "evidence": "resistance" if str(level).startswith("LEVEL_R") else "sensitivity",
-           "level": level, "fdaLevel": t.get("fdaLevel"),
-           "cancerType": _cancer_type_name(t.get("levelAssociatedCancerType") or {})}
-    if t.get("alterations"):
+    """McpCompaction.compactTreatment."""
+    out: dict[str, Any] = {"drugs": " + ".join(n for n in (_java_text(d.get("drugName")) for d in t.get("drugs") or []
+                                                         if isinstance(d, dict)) if n is not None)}
+    direction = _evidence_direction(t.get("level"))
+    if direction is not None:
+        out["evidence"] = direction
+    for key in ("level", "fdaLevel"):
+        if not _blank(t.get(key)):
+            out[key] = t[key]
+    cancer_type = _cancer_type_name(t.get("levelAssociatedCancerType"))
+    if cancer_type is not None:
+        out["cancerType"] = cancer_type
+    if isinstance(t.get("alterations"), list) and t["alterations"]:
         out["alterations"] = t["alterations"]
-    return {k: v for k, v in out.items() if not _blank(v)}
+    return out
 
 
 def compact_summary_problems(compact: dict[str, Any], rest: dict[str, Any], treatment_limit: int) -> list[str]:
@@ -376,19 +496,24 @@ def compact_summary_problems(compact: dict[str, Any], rest: dict[str, Any], trea
         problems.append(f"query has unexpected fields {extra_query}")
     for key in _COMPACT_QUERY:
         _check_field(problems, f"query.{key}", query, key, rest_query.get(key))
+    effect = rest.get("mutationEffect")
     _check_field(problems, "mutationEffect", compact, "mutationEffect",
-                 ((rest.get("mutationEffect") or {}).get("knownEffect") or "").strip() or None)
-    indicators = [i.get("name") for i in rest.get("genomicIndicators") or [] if not _blank(i.get("name"))]
-    _check_field(problems, "genomicIndicators", compact, "genomicIndicators", indicators or None)
+                 _java_text(effect.get("knownEffect")) if isinstance(effect, dict) else None)
+    indicators = compact_genomic_indicators(rest)
+    if indicators is None:
+        if "genomicIndicators" in compact:
+            problems.append(f"genomicIndicators: compact has {compact['genomicIndicators']!r} but REST has none")
+    elif compact.get("genomicIndicators") != indicators:
+        problems.append(f"genomicIndicators: compact {compact.get('genomicIndicators', '<missing>')!r} != {indicators!r}")
 
     treatments = rest.get("treatments") or []
     returned = compact.get("treatments")
     if not isinstance(returned, list):
         problems.append("treatments is missing or not a list")
         returned = []
-    resistance = sum(1 for t in treatments if str(t.get("level")).startswith("LEVEL_R"))
-    counts = {"treatmentsTotal": len(treatments), "sensitiveTreatmentsTotal": len(treatments) - resistance,
-              "resistanceTreatmentsTotal": resistance,
+    directions = [_evidence_direction(t.get("level")) for t in treatments]
+    counts = {"treatmentsTotal": len(treatments), "sensitiveTreatmentsTotal": directions.count("sensitivity"),
+              "resistanceTreatmentsTotal": directions.count("resistance"),
               "diagnosticImplicationsTotal": len(rest.get("diagnosticImplications") or []),
               "prognosticImplicationsTotal": len(rest.get("prognosticImplications") or []),
               "treatmentsReturned": len(returned), "treatmentsTruncated": len(returned) < len(treatments)}

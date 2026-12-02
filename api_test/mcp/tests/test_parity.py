@@ -65,6 +65,9 @@ def test_parity(case, sdk, tools, base_url, record):
         rest_body, omit_problems = check_omitted(rest_body, mcp_genes_raw, case.mcp_omits)
         genes, page_problems = check_gene_pages(
             pages, rest_body, limit, links_only_annotated=case.tool == "utils_cancerGeneList",
+            # Only utils_allCuratedGenes takes includeEvidence (MCP default false); the cancer gene
+            # list never includes evidence.
+            evidence_included=case.args.get("includeEvidence", False) is True,
             filtered=bool({"hugoSymbols", "geneTypes"} & set(case.args)))
         problems += omit_problems + page_problems
         payload = {"genes": genes}
