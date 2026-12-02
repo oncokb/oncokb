@@ -16,6 +16,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
+/**
+ * Logs every request's method and path and its response status at INFO, and at DEBUG also the
+ * request and response bodies. Bodies are never logged for the MCP endpoint ({@value #MCP_PATH}):
+ * its JSON-RPC messages carry caller queries and results, so at any level only the INFO lines are
+ * written for it. That covers the exact path and any variant of it (trailing slash, suffix, path
+ * parameters, percent-encoding), since such requests may still carry MCP payloads.
+ */
 @Order(1)
 public class RequestResponseLoggingFilter extends OncePerRequestFilter {
     private static final Logger LOGGER = LoggerFactory.getLogger(RequestResponseLoggingFilter.class);
@@ -23,6 +30,7 @@ public class RequestResponseLoggingFilter extends OncePerRequestFilter {
     private static final String USER_AGENT_HEADER = "User-Agent";
     private static final String MDC_REQUEST_ID_KEY = "requestId";
     private static final String MDC_USER_AGENT_KEY = "userAgent";
+    static final String MCP_PATH = "/api/v1/mcp";
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
@@ -49,8 +57,11 @@ public class RequestResponseLoggingFilter extends OncePerRequestFilter {
 
                 filterChain.doFilter(wrappedRequest, wrappedResponse);
 
-                logRequest(wrappedRequest);
-                logResponse(wrappedResponse);
+                // MCP requests take the same (wrapped) path, so their responses are unchanged, but
+                // their bodies are never written to the log.
+                boolean logBodies = !isMcpRequest(request);
+                logRequest(wrappedRequest, logBodies);
+                logResponse(wrappedResponse, logBodies);
             } else {
                 filterChain.doFilter(request, response);
             }
@@ -65,7 +76,27 @@ public class RequestResponseLoggingFilter extends OncePerRequestFilter {
         }
     }
 
-    private void logRequest(ContentCachingRequestWrapper request) throws IOException {
+    /**
+     * True for the MCP path or anything that may be routed to it: the raw request URI (minus the
+     * context path) or the container-decoded servlet path plus path info starting with
+     * {@value #MCP_PATH}.
+     */
+    static boolean isMcpRequest(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        String contextPath = request.getContextPath();
+        if (uri != null && contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
+            uri = uri.substring(contextPath.length());
+        }
+        String decoded = (request.getServletPath() == null ? "" : request.getServletPath())
+            + (request.getPathInfo() == null ? "" : request.getPathInfo());
+        return startsWithMcp(uri) || startsWithMcp(decoded);
+    }
+
+    private static boolean startsWithMcp(String path) {
+        return path != null && path.toLowerCase(java.util.Locale.ROOT).startsWith(MCP_PATH);
+    }
+
+    private void logRequest(ContentCachingRequestWrapper request, boolean logBody) throws IOException {
         StringBuilder requestLog = new StringBuilder();
         requestLog.append("Request: ")
                 .append(request.getMethod())
@@ -73,7 +104,7 @@ public class RequestResponseLoggingFilter extends OncePerRequestFilter {
                 .append(request.getRequestURI());
 
         byte[] requestBody = request.getContentAsByteArray();
-        if (requestBody.length > 0) {
+        if (logBody && requestBody.length > 0) {
             String body = new String(requestBody, StandardCharsets.UTF_8);
             requestLog.append("\nBody: ").append(body);
         }
@@ -81,13 +112,13 @@ public class RequestResponseLoggingFilter extends OncePerRequestFilter {
         LOGGER.debug(requestLog.toString());
     }
 
-    private void logResponse(ContentCachingResponseWrapper response) throws IOException {
+    private void logResponse(ContentCachingResponseWrapper response, boolean logBody) throws IOException {
         StringBuilder responseLog = new StringBuilder();
         responseLog.append("Response: ")
                 .append(response.getStatusCode());
 
         byte[] responseBody = response.getContentAsByteArray();
-        if (responseBody.length > 0) {
+        if (logBody && responseBody.length > 0) {
             String body = new String(responseBody, StandardCharsets.UTF_8);
             responseLog.append("\nBody: ").append(body);
         }
