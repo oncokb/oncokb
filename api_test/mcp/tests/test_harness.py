@@ -2,6 +2,7 @@
 They need no server."""
 from __future__ import annotations
 
+import inspect
 import json
 from pathlib import Path
 
@@ -320,3 +321,88 @@ def test_fix4_compact_summary_must_be_complete_and_add_nothing():
     no_effect = {**rest, "mutationEffect": {"knownEffect": ""}}
     assert compact_summary_problems(good, no_effect, 50), "mutationEffect must be absent when REST has none"
     assert compact_summary_problems({k: v for k, v in good.items() if k != "mutationEffect"}, no_effect, 50) == []
+
+
+# ----------------------------------------------------------------------------- review fixes (#4286 r2)
+# Each test passes on the r2 logic and fails on b78f4e9e's (checked by swapping in that parity.py).
+
+def _gene_pages(pages, rest, limit, links_only_annotated, evidence_included):
+    # check_gene_pages gained evidence_included in r2; b78f4e9e's signature lacks it.
+    if "evidence_included" in inspect.signature(check_gene_pages).parameters:
+        return check_gene_pages(pages, rest, limit, links_only_annotated=links_only_annotated,
+                                evidence_included=evidence_included)
+    return check_gene_pages(pages, rest, limit, links_only_annotated=links_only_annotated)
+
+
+def test_r2_fix1_evidence_included_and_absent_gene_page():
+    rest = [_gene("A"), _gene("B", annotated=False)]
+    good = _page(0, rest, 2)
+    assert "genePage" not in good["genes"][1]
+    assert _gene_pages([(0, good)], rest, 2, True, False)[1] == []
+    # (a) evidenceIncluded must equal the request, on every page, both ways.
+    assert _gene_pages([(0, {**good, "evidenceIncluded": True})], rest, 2, True, False)[1]
+    assert _gene_pages([(0, good)], rest, 2, True, True)[1]
+    assert _gene_pages([(0, {k: v for k, v in good.items() if k != "evidenceIncluded"})], rest, 2, True, False)[1]
+    # (b) a gene without a page link must not carry the key at all, not even as null.
+    null_link = {**good, "genes": [good["genes"][0], {**good["genes"][1], "genePage": None}]}
+    assert _gene_pages([(0, null_link)], rest, 2, True, False)[1]
+    # ... and a linked gene must have it.
+    no_link = {**good, "genes": [{k: v for k, v in good["genes"][0].items() if k != "genePage"}, good["genes"][1]]}
+    assert _gene_pages([(0, no_link)], rest, 2, True, False)[1]
+
+
+def test_r2_fix2_cut_pointers_must_be_valid_rfc6901():
+    rest = {"treatments": [{"d": 1}, {"d": 2}, {"d": 3}], "rows": [[1, 2], [3, 4, 5]], "x~/y": [1, 2]}
+    three = {"originalCount": 3, "returnedCount": 1}
+
+    def problems(pointer, record=three):
+        return apply_cuts(rest, {"truncated": True, "cuts": {pointer: record}})[1]
+
+    assert problems("/treatments") == []
+    assert problems("/rows/1") == []
+    # b78f4e9e dropped everything before the first "/" and resolved negative indices from the end,
+    # so these named a real array and were accepted.
+    assert problems("bogus/treatments"), "a pointer must start with /"
+    assert problems("/rows/-1"), "a negative index is not an RFC 6901 array index"
+    for pointer in ("treatments", "", "/rows/01", "/rows/+1", "/rows/-", "/rows/2", "/treat~2ments", "/nope"):
+        assert problems(pointer), f"pointer {pointer!r} must be rejected"
+    # ~0 and ~1 decode to ~ and /: the member "x~/y" is spelled /x~0~1y.
+    assert problems("/x~0~1y", {"originalCount": 2, "returnedCount": 1}) == []
+
+
+def test_r2_fix3_string_cuts_count_utf16_code_units():
+    clef = "\U0001D11E"                      # U+1D11E: one code point, two UTF-16 code units
+    value = "ab" + clef + "cd" + "e" * 300   # Java length(): 2 + 2 + 2 + 300 = 306
+    rest = {"s": value}
+    # McpText.prefix(value, 3) would end inside the pair, so the cap keeps 2 units ("ab") ...
+    cut = {"truncated": True, "cuts": {"/s": {"originalChars": 306, "returnedChars": 2}}}
+    kept, problems = apply_cuts(rest, cut, {"s": "ab... [truncated]"})
+    assert problems == [] and kept["s"] == "ab... [truncated]"
+    # ... and keeping the whole pair is 4 units.
+    cut4 = {"truncated": True, "cuts": {"/s": {"originalChars": 306, "returnedChars": 4}}}
+    assert apply_cuts(rest, cut4, {"s": "ab" + clef + "... [truncated]"})[1] == []
+    # Counting code points (305) is wrong for Java.
+    assert apply_cuts(rest, {"truncated": True, "cuts": {"/s": {"originalChars": 305, "returnedChars": 2}}})[1]
+    # A returned count that ends between the two halves of the pair never comes from McpText.prefix.
+    assert apply_cuts(rest, {"truncated": True, "cuts": {"/s": {"originalChars": 306, "returnedChars": 3}}})[1]
+    # An emoji at the very end of the kept text, the counts in Java units.
+    emoji = "\U0001F600"
+    v2 = "x" * 250 + emoji + "y" * 10      # 250 + 2 + 10 = 262 units
+    cut5 = {"truncated": True, "cuts": {"/s": {"originalChars": 262, "returnedChars": 252}}}
+    assert apply_cuts({"s": v2}, cut5, {"s": "x" * 250 + emoji + "... [truncated]"})[1] == []
+
+
+def test_r2_fix4_compact_genomic_indicators_follow_core():
+    rest = {**_rest_annotation(), "genomicIndicators": [{"name": "  Tumor suppressor "}, {"name": "Carrier\t"}]}
+    good = {**_compact_annotation(), "genomicIndicators": ["Tumor suppressor", "Carrier"]}
+    assert compact_summary_problems(good, rest, 50) == []                  # trimmed names
+    untrimmed = {**good, "genomicIndicators": ["  Tumor suppressor ", "Carrier\t"]}
+    assert compact_summary_problems(untrimmed, rest, 50)
+    # Non-empty REST array whose names are all blank or missing: core emits an empty array.
+    blank = {**_rest_annotation(), "genomicIndicators": [{"name": "   "}, {"name": None}, {}]}
+    assert compact_summary_problems({**_compact_annotation(), "genomicIndicators": []}, blank, 50) == []
+    assert compact_summary_problems(_compact_annotation(), blank, 50)    # leaving it out is wrong
+    # Empty or missing REST array: the field is absent.
+    for empty in ({**_rest_annotation(), "genomicIndicators": []}, _rest_annotation()):
+        assert compact_summary_problems(_compact_annotation(), empty, 50) == []
+        assert compact_summary_problems({**_compact_annotation(), "genomicIndicators": []}, empty, 50)
