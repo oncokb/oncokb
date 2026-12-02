@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import json
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -20,6 +21,15 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 TIMEOUT = httpx.Timeout(60.0, read=120.0)
+
+# Core requires the gateway shared secret on every MCP request (mcp.gateway_secret). The default
+# is the throwaway value from docker-compose.yaml; MCP_BENCH_GATEWAY_SECRET overrides it.
+GATEWAY_TOKEN_HEADER = "X-OncoKB-Gateway-Token"
+GATEWAY_SECRET = os.environ.get("MCP_BENCH_GATEWAY_SECRET", "bench-only-fake-gateway-secret-do-not-use-0001")
+
+
+def gateway_headers() -> dict[str, str]:
+    return {GATEWAY_TOKEN_HEADER: GATEWAY_SECRET}
 
 
 @dataclass
@@ -48,7 +58,7 @@ METRICS = Metrics()
 class SdkSession:
     def __init__(self, url: str, headers: dict[str, str] | None = None):
         self.url = url
-        self.headers = headers or {}
+        self.headers = {**gateway_headers(), **(headers or {})}
         self.init_result = None
         self.last_wire_bytes: int | None = None
         self._loop = asyncio.new_event_loop()
@@ -139,8 +149,11 @@ def tool_payload(result) -> tuple[Any, bool, str]:
 
 
 def raw_post(url: str, body: bytes | str | dict | list | None, headers: dict[str, str] | None = None,
-             method: str = "POST", name: str = "raw") -> httpx.Response:
+             method: str = "POST", name: str = "raw", gateway_token: bool = True) -> httpx.Response:
+    """POSTs (or ``method``) to core. Sends the gateway secret unless ``gateway_token`` is False."""
     hdrs = {"Accept": "application/json, text/event-stream"}
+    if gateway_token:
+        hdrs.update(gateway_headers())
     if body is not None:
         hdrs["Content-Type"] = "application/json"
     hdrs.update(headers or {})

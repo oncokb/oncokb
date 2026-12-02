@@ -1,5 +1,6 @@
 # MCP benchmark stack: MySQL with the public v7.1 demo dump, core (enterprise WAR) with MCP
-# enabled, and the pytest runner. Uses its own Compose project and non-default host ports so it
+# enabled and a fake gateway secret (every benchmark request sends it as X-OncoKB-Gateway-Token,
+# as the oncokb-public gateway does), and the pytest runner. Uses its own Compose project and non-default host ports so it
 # can run next to the api_test stack or a gateway stack.
 #
 #   docker compose -f api_test/mcp/docker-compose.yaml up -d --build --wait mysql core
@@ -40,6 +41,7 @@ services:
         -Dshow_sitemaps=false
         -Dmcp.enabled=true
         -Dmcp.allowed_origins=http://allowed.mcp-bench.test
+        -Dmcp.gateway_secret=bench-only-fake-gateway-secret-do-not-use-0001
     ports:
       - "${MCP_BENCH_CORE_PORT:-18089}:8080"
     healthcheck:
@@ -62,6 +64,8 @@ services:
       MCP_BENCH_BASE_URL: http://core:8080
       MCP_BENCH_REPORT_DIR: /reports
       MCP_BENCH_ALLOWED_ORIGIN: http://allowed.mcp-bench.test
+      # Throwaway secret for this local stack only; must match -Dmcp.gateway_secret above.
+      MCP_BENCH_GATEWAY_SECRET: bench-only-fake-gateway-secret-do-not-use-0001
     volumes:
       - ./reports:/reports
     depends_on:
