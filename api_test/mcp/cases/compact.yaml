@@ -1,0 +1,92 @@
+# Compact responses, paging and size cap: PR #4285 (detail=compact|full, treatmentLimit, limit/offset
+# paging). Every case lists the tool arguments it needs in requires_args and is skipped while the
+# server under test does not advertise them, so this family turns on by itself once #4285 is in the
+# tested build. Expected values come from the full (REST) responses on the v7.1 demo dump; the
+# compact field names follow #4285 at f0c4f96a and must be re-verified when it lands.
+schema_version: 1
+case_set: compact
+description: Compact annotation and paged list behavior (enabled once PR 4285 lands)
+demo_dump_sha256: e0ccfed5ff4092f7ec3a5978ef21c50edfc748753c3f0296c09bc5593bac924c
+families: [compact_annotation, paging]
+
+cases:
+  - id: compact.annotation.braf-v600e-default-limit
+    family: compact_annotation
+    requires_args: [detail, treatmentLimit]
+    note: BRAF V600E with no tumor type has 30 treatments in the full response.
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E}
+    expect:
+      - {type: equals, path: detail, value: compact}
+      - {type: equals, path: oncogenic, value: Oncogenic}
+      - {type: equals, path: mutationEffect, value: Gain-of-function}
+      - {type: length, path: treatments, eq: 5}
+      - {type: equals, path: treatmentsReturned, value: 5}
+      - {type: equals, path: treatmentsTotal, value: 30}
+      - {type: equals, path: treatmentsTruncated, value: true}
+  - id: compact.annotation.braf-v600e-limit-0
+    family: compact_annotation
+    requires_args: [detail, treatmentLimit]
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, treatmentLimit: 0}
+    expect:
+      - {type: length, path: treatments, eq: 0}
+      - {type: equals, path: treatmentsTotal, value: 30}
+      - {type: equals, path: treatmentsTruncated, value: true}
+      - {type: equals, path: highestSensitiveLevel, value: LEVEL_1}
+  - id: compact.annotation.braf-v600e-limit-wide
+    family: compact_annotation
+    requires_args: [detail, treatmentLimit]
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, treatmentLimit: 50}
+    expect:
+      - {type: length, path: treatments, eq: 30}
+      - {type: equals, path: treatmentsTruncated, value: false}
+  - id: compact.annotation.ros1-g2032r-nsclc-counts
+    family: compact_annotation
+    requires_args: [detail, treatmentLimit]
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: ROS1, alteration: G2032R, tumorType: NSCLC}
+    expect:
+      - {type: equals, path: treatmentsTotal, value: 3}
+      - {type: equals, path: sensitiveTreatmentsTotal, value: 1}
+      - {type: equals, path: resistanceTreatmentsTotal, value: 2}
+  - id: compact.annotation.full-detail-keeps-treatments
+    family: compact_annotation
+    requires_args: [detail]
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: V600E, detail: full}
+    expect:
+      - {type: equals, path: detail, value: full}
+      - {type: equals, path: mutationEffect.knownEffect, value: Gain-of-function}
+      - {type: length, path: treatments, eq: 30}
+  - id: compact.paging.cancer-gene-list-first-page
+    family: paging
+    requires_args: [limit, offset]
+    note: The demo cancer gene list has 1032 genes.
+    tool: utils_cancerGeneList
+    args: {limit: 10, offset: 0}
+    expect:
+      - {type: length, path: genes, eq: 10}
+      - {type: equals, path: returned, value: 10}
+      - {type: equals, path: total, value: 1032}
+      - {type: equals, path: hasMore, value: true}
+      - {type: equals, path: nextOffset, value: 10}
+  - id: compact.paging.cancer-gene-list-last-page
+    family: paging
+    requires_args: [limit, offset]
+    tool: utils_cancerGeneList
+    args: {limit: 10, offset: 1030}
+    expect:
+      - {type: equals, path: returned, value: 2}
+      - {type: equals, path: hasMore, value: false}
+      - {type: absent, path: nextOffset}
+  - id: compact.paging.cancer-gene-list-exhausted
+    family: paging
+    requires_args: [limit, offset]
+    tool: utils_cancerGeneList
+    args: {limit: 10, offset: 5000}
+    expect:
+      - {type: equals, path: returned, value: 0}
+      - {type: length, path: genes, eq: 0}
+      - {type: equals, path: hasMore, value: false}

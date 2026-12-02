@@ -1,0 +1,69 @@
+# MCP benchmark stack: MySQL with the public v7.1 demo dump, core (enterprise WAR) with MCP
+# enabled, and the pytest runner. Uses its own Compose project and non-default host ports so it
+# can run next to the api_test stack or a gateway stack.
+#
+#   docker compose -f api_test/mcp/docker-compose.yaml up -d --build --wait mysql core
+#   docker compose -f api_test/mcp/docker-compose.yaml run --rm mcp-bench
+#   docker compose -f api_test/mcp/docker-compose.yaml down -v --rmi local
+name: oncokb-mcp-bench
+
+services:
+  mysql:
+    image: mysql:8.0.36
+    environment:
+      MYSQL_DATABASE: "oncokb_v7_1_demo"
+      # Throwaway password for a local, demo-only database.
+      MYSQL_ROOT_PASSWORD: "oncokb-mcp-bench"
+    volumes:
+      - type: bind
+        source: ../mysql_dumps
+        target: /docker-entrypoint-initdb.d
+        read_only: true
+    healthcheck:
+      # TCP, not the socket: the init-time server that imports the dump runs with networking off.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-poncokb-mcp-bench"]
+      interval: 5s
+      timeout: 20s
+      retries: 60
+
+  core:
+    build:
+      context: ../../web
+      dockerfile: Dockerfile
+    environment:
+      JAVA_OPTS: >-
+        -Djdbc.driverClassName=com.mysql.jdbc.Driver
+        -Djdbc.url=jdbc:mysql://mysql:3306/oncokb_v7_1_demo?useUnicode=yes&characterEncoding=UTF-8&useSSL=false
+        -Djdbc.username=root
+        -Djdbc.password=oncokb-mcp-bench
+        -Dredis.enable=false
+        -Dshow_sitemaps=false
+        -Dmcp.enabled=true
+        -Dmcp.allowed_origins=http://allowed.mcp-bench.test
+    ports:
+      - "${MCP_BENCH_CORE_PORT:-18089}:8080"
+    healthcheck:
+      # Ready only once the DB-backed /info answers with a data version.
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/api/v1/info | grep -q dataVersion"]
+      interval: 5s
+      timeout: 20s
+      retries: 60
+      start_period: 20s
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  mcp-bench:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["runner"]
+    environment:
+      MCP_BENCH_BASE_URL: http://core:8080
+      MCP_BENCH_REPORT_DIR: /reports
+      MCP_BENCH_ALLOWED_ORIGIN: http://allowed.mcp-bench.test
+    volumes:
+      - ./reports:/reports
+    depends_on:
+      core:
+        condition: service_healthy
