@@ -1242,7 +1242,7 @@ public class SummaryUtils {
     public static String cancerHotspotSummary(CancerHotspot hotspot) {
         String name = hotspot.getHugoSymbol() + " " + hotspot.getName();
         if (HotspotUtils.IN_FRAME_INDEL_HOTSPOT_TYPE.equals(hotspot.getType())) {
-            return name + " has been identified as a statistically significant hotspot and in-frame indels overlapping this region are considered likely oncogenic unless functional evidence suggests otherwise.";
+            return hotspot.getHugoSymbol() + " " + hotspot.getResidue().replace("-", "_") + " has been identified as a statistically significant hotspot and in-frame indels overlapping this region are considered likely oncogenic unless functional evidence suggests otherwise.";
         }
         String mutations;
         if (HotspotUtils.SPLICE_SITE_HOTSPOT_TYPE.equals(hotspot.getType())) {
@@ -1261,7 +1261,7 @@ public class SummaryUtils {
         String methodRefs = formatPmids(HotspotUtils.HOTSPOT_METHOD_PMIDS);
 
         if (HotspotUtils.IN_FRAME_INDEL_HOTSPOT_TYPE.equals(hotspot.getType())) {
-            return name + " is a statistically significant recurrent in-frame indel hotspot " + identifyingRefs
+            return hugoSymbol + " " + hotspot.getResidue().replace("-", "_") + " is a statistically significant recurrent in-frame indel hotspot " + identifyingRefs
                 + ". An indel hotspot is defined as a protein region affected by in-frame insertions, deletions, duplications, or deletion-insertions in more tumor samples than expected in the absence of selection."
                 + " The repeated, independent emergence of indels within the same region across many tumor samples may indicate positive selection and confer a growth advantage to cancer cells."
                 + " Because in-frame indels vary in length and exact position between tumor samples, overlapping indels all contribute to a hotspot signal."
