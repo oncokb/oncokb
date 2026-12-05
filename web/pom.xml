@@ -20,6 +20,15 @@
             <id>enterprise</id>
             <build>
                 <plugins>
+            <plugin>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <classpathDependencyExcludes>
+                        <classpathDependencyExclude>javax.servlet:servlet-api</classpathDependencyExclude>
+                    </classpathDependencyExcludes>
+                </configuration>
+            </plugin>
+
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-war-plugin</artifactId>
@@ -109,6 +118,14 @@
     </properties>
 
     <dependencies>
+        <!-- Spring's MockMvc requires Servlet 3; production keeps its existing provided API. -->
+        <dependency>
+            <groupId>javax.servlet</groupId>
+            <artifactId>javax.servlet-api</artifactId>
+            <version>3.1.0</version>
+            <scope>test</scope>
+        </dependency>
+
         <dependency>
             <groupId>org.mskcc.cbio.oncokb</groupId>
             <artifactId>core</artifactId>
