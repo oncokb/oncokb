@@ -63,6 +63,59 @@ cp core/src/main/resources/properties-EXAMPLE/log4j.properties core/src/main/res
 
 The WAR file is under `/web/target/`
 
+### MCP endpoint
+
+The enterprise build contains a [Model Context Protocol](https://modelcontextprotocol.io) endpoint at `POST /api/v1/mcp`
+(protocol version `2025-11-25`, Streamable HTTP, one JSON response per request, no SSE or sessions). It is **off by default**:
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `mcp.enabled` | `false` | Set to `true` to register the endpoint. Only enable it on the gateway-fronted deployment; authentication, rate limiting and usage counting are done by the gateway. |
+| `mcp.gateway_secret` | _(none)_ | Shared secret the oncokb-public gateway sends in the `X-OncoKB-Gateway-Token` header. Required when `mcp.enabled=true`: unset, blank, shorter than 32 characters, or containing anything but visible ASCII (or a comma) stops startup (the error names the property, never the value). Every request to `/api/v1/mcp`, any method, without exactly one matching header gets 403 with a JSON-RPC error (`id: null`) and no CORS headers. Compared in constant time and never logged. Set it from a secret (e.g. `-Dmcp.gateway_secret=...` in the manifest args, value from a k8s Secret), identical to the gateway's. Not read when MCP is off. |
+| `mcp.allowed_origins` | _(empty)_ | Comma-separated browser origins allowed to call the endpoint, each exactly a concrete `http(s)://host[:port]` (no trailing slash or path, port 1-65535); `*`, other wildcards and malformed entries fail startup. Requests without an `Origin` header are allowed; any other `Origin`, repeated `Origin` headers or a comma-joined value get 403. |
+| `mcp.max_request_bytes` | `65536` | Largest accepted request body; larger requests get 413. |
+| `mcp.max_result_bytes` | `32768` | Largest serialized tool result, error results included; values below `4096` stop startup. Larger results are cut deterministically (trailing array elements, then long strings) and carry a `truncation` object listing every cut; counts, `hasMore` and `nextOffset` are recomputed from what is left, so nothing is dropped silently. |
+
+Properties can be set in `config.properties` or as JVM system properties (e.g. `-Dmcp.enabled=true`).
+Request and response bodies on `/api/v1/mcp` are never logged, even with `org.mskcc` at DEBUG; only
+the method, path and status lines are. The gene-list tools' `version` argument accepts only data
+release names (`v4.25`, `v4.30_patch_1`), given as a JSON string; only omitting it selects the loaded data; archived release files are cached in memory by
+(version, file name).
+The `public-api` build never includes the MCP endpoint, regardless of these properties.
+
+Clients can discover guide resources through `resources/list` and read them with `resources/read`:
+`oncokb://guides/index`, `oncokb://guides/overview`, `oncokb://guides/evidence-levels`,
+`oncokb://guides/tumor-types` and `oncokb://guides/pitfalls` (all `text/markdown`, loaded from the
+classpath). The endpoint also advertises the `prompts` capability: `prompts/list` offers
+`oncokb_overview` and `annotate_alteration`, and `prompts/get` returns their text templates.
+
+The system prompt (the `initialize` result's `instructions`, which point clients at the overview
+guide) is the Markdown file `web/src/main/resources/mcp/system-prompt.md`, and the two prompt texts
+are `web/src/main/resources/mcp/prompts/<name>.md` (`{question}` is filled in from the prompt
+argument). They are read from the classpath once at startup (guides are read when requested), so editing their
+wording needs no Java change, only a rebuild. They are served as written except that trailing
+whitespace (such as the final newline) is removed. When `mcp.enabled=true`, a missing, unreadable or
+blank system prompt or prompt file stops startup with an error naming the file; deployments with MCP
+disabled, and the `public-api` build, never read them. Keep the licensing paragraph identical in all
+three files; `McpSystemPromptTest` checks it.
+
+Tool output is shaped in the MCP layer only (REST responses are unchanged): annotation tools return a compact summary
+with the highest-level therapeutic evidence rows, each labelled `sensitivity` or `resistance` (`treatmentLimit`, default 5), unless `detail: "full"` is passed; the cancer gene list and
+curated gene tools are filtered (`hugoSymbols`, `geneTypes`) and paged (`limit` default 50, max 500; `offset`), with
+curated gene evidence opt-in; and every result carries a `provenance` object (data version, oncokb.org links, citation,
+research-use disclaimer).
+
+Run the MCP tests without a database using:
+
+```sh
+mvn -B -pl web -am -Dtest='Mcp*Test' -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+The `-Dsurefire.failIfNoSpecifiedTests=false` flag applies across the reactor: it lets the
+upstream `core` module skip when the filter matches nothing there, but it would also let `web`
+pass if the filter matched zero MCP tests. Check the reported test counts rather than relying on
+exit status alone; the flag does not weaken the MCP tests that do run.
+
 ## Run locally on VSCode
 
 1. Download VSCode extension `Community Server Connector`
