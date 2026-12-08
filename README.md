@@ -116,6 +116,98 @@ upstream `core` module skip when the filter matches nothing there, but it would 
 pass if the filter matched zero MCP tests. Check the reported test counts rather than relying on
 exit status alone; the flag does not weaken the MCP tests that do run.
 
+#### Connecting an MCP client
+
+> **Not live yet.** MCP will be available on beta first (`https://beta.oncokb.org/api/v1/mcp`), then
+> production (`https://www.oncokb.org/api/v1/mcp`). The client snippets below are to be verified against
+> beta before MCP is announced.
+
+Users reach MCP through the oncokb-public gateway, never the core server directly. They need:
+
+- an OncoKB account with **API access** and their **personal API token** from the account page
+  (service-account tokens and the oncokb.org website token are rejected);
+- an MCP client that can send a custom HTTP header, such as Claude Code, VS Code or Cursor.
+
+Claude.ai and ChatGPT connectors, and other clients that only support OAuth sign-in, are not supported yet.
+
+| | |
+| --- | --- |
+| URL | `https://www.oncokb.org/api/v1/mcp` |
+| Transport | Streamable HTTP (plain JSON responses, no streaming) |
+| Auth header | `Authorization: Bearer <your OncoKB API token>` |
+| Protocol version | `2025-11-25` |
+
+Keep the token in an environment variable rather than pasting it into config files:
+
+```sh
+export ONCOKB_API_TOKEN=<your token>
+```
+
+**Claude Code**
+
+```sh
+claude mcp add --transport http oncokb https://www.oncokb.org/api/v1/mcp \
+  --header "Authorization: Bearer ${ONCOKB_API_TOKEN}"
+```
+
+This writes the expanded token into your Claude Code config. Use `--scope user` to make it available in
+every project, and never use `--scope project`, which writes a file meant to be committed. Check it with
+`claude mcp list`.
+
+**VS Code** (`.vscode/mcp.json` or your user MCP configuration). VS Code prompts for the token and stores it
+securely, so it isn't written to the file:
+
+```json
+{
+  "inputs": [
+    { "type": "promptString", "id": "oncokb-token", "description": "OncoKB API token", "password": true }
+  ],
+  "servers": {
+    "oncokb": {
+      "type": "http",
+      "url": "https://www.oncokb.org/api/v1/mcp",
+      "headers": { "Authorization": "Bearer ${input:oncokb-token}" }
+    }
+  }
+}
+```
+
+**Cursor** (`~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` for one). Start Cursor from a shell
+where `ONCOKB_API_TOKEN` is set:
+
+```json
+{
+  "mcpServers": {
+    "oncokb": {
+      "url": "https://www.oncokb.org/api/v1/mcp",
+      "headers": { "Authorization": "Bearer ${env:ONCOKB_API_TOKEN}" }
+    }
+  }
+}
+```
+
+**Usage and errors.** Each successful tool call counts as one API call against the token's usage, the same as
+one REST annotate call. Connecting, listing tools and failed calls don't count. Requests are rate-limited per
+user.
+
+| Status | Meaning |
+| --- | --- |
+| 401 | Missing, invalid, expired or revoked token |
+| 403 | Token has no API access, or isn't a personal API token |
+| 413 | Request too large |
+| 429 | Rate limit reached |
+| 502 / 504 | OncoKB unavailable or timed out; retry later |
+
+**Token safety.** The API token grants full OncoKB API access, not just MCP. Don't commit MCP config files
+that contain it or share screenshots of them. If a token may have leaked, revoke it from your account page
+and create a new one.
+
+**Terms of use.** OncoKB content returned through MCP is for research use. Clinical use requires an
+applicable OncoKB license, content must not be redistributed, and it must not be used to train AI models.
+Tool results are sent to the AI provider behind your assistant. Queries are sent to OncoKB, and some variant
+lookups are resolved through genomenexus.org, so avoid patient-identifying information in questions. See the
+[OncoKB terms](https://www.oncokb.org/terms).
+
 ## Run locally on VSCode
 
 1. Download VSCode extension `Community Server Connector`
