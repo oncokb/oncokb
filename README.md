@@ -63,6 +63,151 @@ cp core/src/main/resources/properties-EXAMPLE/log4j.properties core/src/main/res
 
 The WAR file is under `/web/target/`
 
+### MCP endpoint
+
+The enterprise build contains a [Model Context Protocol](https://modelcontextprotocol.io) endpoint at `POST /api/v1/mcp`
+(protocol version `2025-11-25`, Streamable HTTP, one JSON response per request, no SSE or sessions). It is **off by default**:
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `mcp.enabled` | `false` | Set to `true` to register the endpoint. Only enable it on the gateway-fronted deployment; authentication, rate limiting and usage counting are done by the gateway. |
+| `mcp.gateway_secret` | _(none)_ | Shared secret the oncokb-public gateway sends in the `X-OncoKB-Gateway-Token` header. Required when `mcp.enabled=true`: unset, blank, shorter than 32 characters, or containing anything but visible ASCII (or a comma) stops startup (the error names the property, never the value). Every request to `/api/v1/mcp`, any method, without exactly one matching header gets 403 with a JSON-RPC error (`id: null`) and no CORS headers. Compared in constant time and never logged. Set it from a secret (e.g. `-Dmcp.gateway_secret=...` in the manifest args, value from a k8s Secret), identical to the gateway's. Not read when MCP is off. |
+| `mcp.allowed_origins` | _(empty)_ | Comma-separated browser origins allowed to call the endpoint, each exactly a concrete `http(s)://host[:port]` (no trailing slash or path, port 1-65535); `*`, other wildcards and malformed entries fail startup. Requests without an `Origin` header are allowed; any other `Origin`, repeated `Origin` headers or a comma-joined value get 403. |
+| `mcp.max_request_bytes` | `65536` | Largest accepted request body; larger requests get 413. |
+| `mcp.max_result_bytes` | `32768` | Largest serialized tool result, error results included; values below `4096` stop startup. Larger results are cut deterministically (trailing array elements, then long strings) and carry a `truncation` object listing every cut; counts, `hasMore` and `nextOffset` are recomputed from what is left, so nothing is dropped silently. |
+
+Properties can be set in `config.properties` or as JVM system properties (e.g. `-Dmcp.enabled=true`).
+Request and response bodies on `/api/v1/mcp` are never logged, even with `org.mskcc` at DEBUG; only
+the method, path and status lines are. The gene-list tools' `version` argument accepts only data
+release names (`v4.25`, `v4.30_patch_1`), given as a JSON string; only omitting it selects the loaded data; archived release files are cached in memory by
+(version, file name).
+The `public-api` build never includes the MCP endpoint, regardless of these properties.
+
+Clients can discover guide resources through `resources/list` and read them with `resources/read`:
+`oncokb://guides/index`, `oncokb://guides/overview`, `oncokb://guides/evidence-levels`,
+`oncokb://guides/tumor-types` and `oncokb://guides/pitfalls` (all `text/markdown`, loaded from the
+classpath). The endpoint also advertises the `prompts` capability: `prompts/list` offers
+`oncokb_overview` and `annotate_alteration`, and `prompts/get` returns their text templates.
+
+The system prompt (the `initialize` result's `instructions`, which point clients at the overview
+guide) is the Markdown file `web/src/main/resources/mcp/system-prompt.md`, and the two prompt texts
+are `web/src/main/resources/mcp/prompts/<name>.md` (`{question}` is filled in from the prompt
+argument). They are read from the classpath once at startup (guides are read when requested), so editing their
+wording needs no Java change, only a rebuild. They are served as written except that trailing
+whitespace (such as the final newline) is removed. When `mcp.enabled=true`, a missing, unreadable or
+blank system prompt or prompt file stops startup with an error naming the file; deployments with MCP
+disabled, and the `public-api` build, never read them. Keep the licensing paragraph identical in all
+three files; `McpSystemPromptTest` checks it.
+
+Tool output is shaped in the MCP layer only (REST responses are unchanged): annotation tools return a compact summary
+with the highest-level therapeutic evidence rows, each labelled `sensitivity` or `resistance` (`treatmentLimit`, default 5), unless `detail: "full"` is passed; the cancer gene list and
+curated gene tools are filtered (`hugoSymbols`, `geneTypes`) and paged (`limit` default 50, max 500; `offset`), with
+curated gene evidence opt-in; and every result carries a `provenance` object (data version, oncokb.org links, citation,
+research-use disclaimer).
+
+Run the MCP tests without a database using:
+
+```sh
+mvn -B -pl web -am -Dtest='Mcp*Test' -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+The `-Dsurefire.failIfNoSpecifiedTests=false` flag applies across the reactor: it lets the
+upstream `core` module skip when the filter matches nothing there, but it would also let `web`
+pass if the filter matched zero MCP tests. Check the reported test counts rather than relying on
+exit status alone; the flag does not weaken the MCP tests that do run.
+
+#### Connecting an MCP client
+
+> **Not live yet.** MCP will be available on beta first (`https://beta.oncokb.org/api/v1/mcp`), then
+> production (`https://www.oncokb.org/api/v1/mcp`). The client snippets below are to be verified against
+> beta before MCP is announced.
+
+Users reach MCP through the oncokb-public gateway, never the core server directly. They need:
+
+- an OncoKB account with **API access** and their **personal API token** from the account page
+  (service-account tokens and the oncokb.org website token are rejected);
+- an MCP client that can send a custom HTTP header, such as Claude Code, VS Code or Cursor.
+
+Claude.ai and ChatGPT connectors, and other clients that only support OAuth sign-in, are not supported yet.
+
+| | |
+| --- | --- |
+| URL | `https://www.oncokb.org/api/v1/mcp` |
+| Transport | Streamable HTTP (plain JSON responses, no streaming) |
+| Auth header | `Authorization: Bearer <your OncoKB API token>` |
+| Protocol version | `2025-11-25` |
+
+Keep the token in an environment variable rather than pasting it into config files:
+
+```sh
+export ONCOKB_API_TOKEN=<your token>
+```
+
+**Claude Code**
+
+```sh
+claude mcp add --transport http oncokb https://www.oncokb.org/api/v1/mcp \
+  --header "Authorization: Bearer ${ONCOKB_API_TOKEN}"
+```
+
+This writes the expanded token into your Claude Code config. Use `--scope user` to make it available in
+every project, and never use `--scope project`, which writes a file meant to be committed. Check it with
+`claude mcp list`.
+
+**VS Code** (`.vscode/mcp.json` or your user MCP configuration). VS Code prompts for the token and stores it
+securely, so it isn't written to the file:
+
+```json
+{
+  "inputs": [
+    { "type": "promptString", "id": "oncokb-token", "description": "OncoKB API token", "password": true }
+  ],
+  "servers": {
+    "oncokb": {
+      "type": "http",
+      "url": "https://www.oncokb.org/api/v1/mcp",
+      "headers": { "Authorization": "Bearer ${input:oncokb-token}" }
+    }
+  }
+}
+```
+
+**Cursor** (`~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` for one). Start Cursor from a shell
+where `ONCOKB_API_TOKEN` is set:
+
+```json
+{
+  "mcpServers": {
+    "oncokb": {
+      "url": "https://www.oncokb.org/api/v1/mcp",
+      "headers": { "Authorization": "Bearer ${env:ONCOKB_API_TOKEN}" }
+    }
+  }
+}
+```
+
+**Usage and errors.** Each successful tool call counts as one API call against the token's usage, the same as
+one REST annotate call. Connecting, listing tools and failed calls don't count. Requests are rate-limited per
+user.
+
+| Status | Meaning |
+| --- | --- |
+| 401 | Missing, invalid, expired or revoked token |
+| 403 | Token has no API access, or isn't a personal API token |
+| 413 | Request too large |
+| 429 | Rate limit reached |
+| 502 / 504 | OncoKB unavailable or timed out; retry later |
+
+**Token safety.** The API token grants full OncoKB API access, not just MCP. Don't commit MCP config files
+that contain it or share screenshots of them. If a token may have leaked, revoke it from your account page
+and create a new one.
+
+**Terms of use.** OncoKB content returned through MCP is for research use. Clinical use requires an
+applicable OncoKB license, content must not be redistributed, and it must not be used to train AI models.
+Tool results are sent to the AI provider behind your assistant. Queries are sent to OncoKB, and some variant
+lookups are resolved through genomenexus.org, so avoid patient-identifying information in questions. See the
+[OncoKB terms](https://www.oncokb.org/terms).
+
 ## Run locally on VSCode
 
 1. Download VSCode extension `Community Server Connector`
