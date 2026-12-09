@@ -17,8 +17,9 @@ their existing behavior, including parent-overrides-child rules for samples.
 ## API Changes
 
 The change is potentially breaking for clients that rely on HTTP 200 responses
-for unknown tumor types. Parameter names and response schemas are unchanged.
-Paths below are relative to the configured API base.
+for unknown tumor types. Parameter names are unchanged; rejections use the
+existing JSON error response instead of an annotation response. Paths below are
+relative to the configured API base.
 
 | Parameter/Field Path | Change (Added/Edit/Removed) | Endpoints |
 | --- | --- | --- |
