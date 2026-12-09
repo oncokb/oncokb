@@ -47,6 +47,9 @@ public class AnnotationsApiController {
     @Autowired
     CacheFetcher cacheFetcher;
 
+    @Autowired
+    TumorTypeValidator tumorTypeValidator;
+
     // Annotate mutations by protein change
     @PublicApi
     @PremiumPublicApi
@@ -68,6 +71,7 @@ public class AnnotationsApiController {
         , @ApiParam(value = "OncoTree(http://oncotree.info) tumor type name. The field supports OncoTree Code, OncoTree Name and OncoTree Main type. Example: Melanoma") @RequestParam(value = "tumorType", required = false) String tumorType
         , @ApiParam(value = EVIDENCE_TYPES_DESCRIPTION) @RequestParam(value = "evidenceType", required = false) String evidenceTypes
     ) throws ApiHttpErrorException {
+        tumorTypeValidator.validate(tumorType);
         SomaticIndicatorQueryResp indicatorQueryResp = null;
 
         if (entrezGeneId != null && hugoSymbol != null && !GeneUtils.isSameGene(entrezGeneId, hugoSymbol)) {
@@ -115,6 +119,7 @@ public class AnnotationsApiController {
         if (body == null) {
             throw new ApiHttpErrorException("The request body is missing.", HttpStatus.BAD_REQUEST);
         }
+        tumorTypeValidator.validateQueries(body);
         LOG.info("POST /annotate/mutations/byProteinChange annotations count: {}", body.size());
         return new ResponseEntity<>(annotateMutationsByProteinChange(body), HttpStatus.OK);
     }
@@ -136,6 +141,7 @@ public class AnnotationsApiController {
         , @ApiParam(value = "OncoTree(http://oncotree.info) tumor type name. The field supports OncoTree Code, OncoTree Name and OncoTree Main type. Example: Melanoma") @RequestParam(value = "tumorType", required = false) String tumorType
         , @ApiParam(value = EVIDENCE_TYPES_DESCRIPTION) @RequestParam(value = "evidenceType", required = false) String evidenceTypes
     ) throws ApiException, org.genome_nexus.ApiException, ApiHttpErrorException {
+        tumorTypeValidator.validate(tumorType);
         SomaticIndicatorQueryResp indicatorQueryResp = null;
 
         if (StringUtils.isEmpty(genomicLocation)) {
@@ -172,6 +178,7 @@ public class AnnotationsApiController {
         if (body == null) {
             throw new ApiHttpErrorException("The request body is missing.", HttpStatus.BAD_REQUEST);
         }
+        tumorTypeValidator.validateQueries(body);
         LOG.info("POST /annotate/mutations/byGenomicChange annotations count: {}", body.size());
         return new ResponseEntity<>(annotateMutationsByGenomicChange(body), HttpStatus.OK);
     }
@@ -193,6 +200,7 @@ public class AnnotationsApiController {
         // , @ApiParam(value = "Whether is germline variant", required = false) @RequestParam(value = "germline", defaultValue = "FALSE", required = false) Boolean germline
         , @ApiParam(value = EVIDENCE_TYPES_DESCRIPTION) @RequestParam(value = "evidenceType", required = false) String evidenceTypes
     ) throws ApiException, org.genome_nexus.ApiException, ApiHttpErrorException {
+        tumorTypeValidator.validate(tumorType);
         SomaticIndicatorQueryResp indicatorQueryResp = null;
         hgvsg = StringUtils.trim(hgvsg);
 
@@ -233,6 +241,7 @@ public class AnnotationsApiController {
         if (body == null) {
             throw new ApiHttpErrorException("The request body is missing.", HttpStatus.BAD_REQUEST);
         }
+        tumorTypeValidator.validateQueries(body);
         LOG.info("POST /annotate/mutations/byHGVSg annotations count: {}", body.size());
         return new ResponseEntity<>(annotateMutationsByHGVSg(body), HttpStatus.OK);
     }
@@ -253,6 +262,7 @@ public class AnnotationsApiController {
         , @ApiParam(value = "OncoTree(http://oncotree.info) tumor type name. The field supports OncoTree Code, OncoTree Name and OncoTree Main type. Example: Melanoma") @RequestParam(value = "tumorType", required = false) String tumorType
         // , @ApiParam(value = "Whether is germline variant", required = false) @RequestParam(value = "germline", defaultValue = "FALSE", required = false) Boolean germline
     ) throws ApiException, org.genome_nexus.ApiException, ApiHttpErrorException {
+        tumorTypeValidator.validate(tumorType);
         SomaticIndicatorQueryResp indicatorQueryResp = null;
         hgvsc = StringUtils.trim(hgvsc);
 
@@ -292,6 +302,7 @@ public class AnnotationsApiController {
         if (body == null) {
             throw new ApiHttpErrorException("The request body is missing.", HttpStatus.BAD_REQUEST);
         }
+        tumorTypeValidator.validateQueries(body);
         LOG.info("POST /annotate/mutations/byHGVSc annotations count: {}", body.size());
         return new ResponseEntity<>(annotateMutationsByHGVSc(body), HttpStatus.OK);
     }
@@ -315,6 +326,7 @@ public class AnnotationsApiController {
         // , @ApiParam(value = "Whether is germline variant", required = false) @RequestParam(value = "germline", defaultValue = "FALSE", required = false) Boolean germline
         , @ApiParam(value = EVIDENCE_TYPES_DESCRIPTION) @RequestParam(value = "evidenceType", required = false) String evidenceTypes
     ) throws ApiHttpErrorException {
+        tumorTypeValidator.validate(tumorType);
         SomaticIndicatorQueryResp indicatorQueryResp = null;
 
         if (entrezGeneId != null && hugoSymbol != null && !GeneUtils.isSameGene(entrezGeneId, hugoSymbol)) {
@@ -362,6 +374,7 @@ public class AnnotationsApiController {
         if (body == null) {
             throw new ApiHttpErrorException("The request body is missing.", HttpStatus.BAD_REQUEST);
         }
+        tumorTypeValidator.validateQueries(body);
         LOG.info("POST /annotate/copyNumberAlterations annotations count: {}", body.size());
         return new ResponseEntity<>(annotateCopyNumberAlterations(body), HttpStatus.OK);
     }
@@ -388,6 +401,7 @@ public class AnnotationsApiController {
         , @ApiParam(value = "OncoTree(http://oncotree.info) tumor type name. The field supports OncoTree Code, OncoTree Name and OncoTree Main type. Example: Melanoma") @RequestParam(value = "tumorType", required = false) String tumorType
         , @ApiParam(value = EVIDENCE_TYPES_DESCRIPTION) @RequestParam(value = "evidenceType", required = false) String evidenceTypes
     ) throws ApiHttpErrorException {
+        tumorTypeValidator.validate(tumorType);
         SomaticIndicatorQueryResp indicatorQueryResp = null;
 
         if (structuralVariantType == null) {
@@ -451,6 +465,7 @@ public class AnnotationsApiController {
         if (body == null) {
             throw new ApiHttpErrorException("The request body is missing.", HttpStatus.BAD_REQUEST);
         }
+        tumorTypeValidator.validateQueries(body);
         LOG.info("POST /annotate/structuralVariants annotations count: {}", body.size());
         return new ResponseEntity<>(annotateStructuralVariants(body), HttpStatus.OK);
     }
@@ -497,6 +512,7 @@ public class AnnotationsApiController {
         if (body == null) {
             throw new ApiHttpErrorException("The request body is missing.", HttpStatus.BAD_REQUEST);
         }
+        tumorTypeValidator.validateSamples(body);
         LOG.info("POST /annotate/sample annotations count: {}", body.size());
 
         List<SampleQueryResp> annotatedSamples = new ArrayList<>();

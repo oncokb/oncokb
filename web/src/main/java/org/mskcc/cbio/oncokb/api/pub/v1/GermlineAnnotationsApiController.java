@@ -60,6 +60,9 @@ public class GermlineAnnotationsApiController {
     @Autowired
     CacheFetcher cacheFetcher;
 
+    @Autowired
+    TumorTypeValidator tumorTypeValidator;
+
     // Annotate mutations by genomic change
     @PublicApi
     @PremiumPublicApi
@@ -75,6 +78,7 @@ public class GermlineAnnotationsApiController {
         , @ApiParam(value = "Reference genome, either GRCh37 or GRCh38. The default is GRCh37", required = false, defaultValue = "GRCh37") @RequestParam(value = "referenceGenome", required = false, defaultValue = "GRCh37") String referenceGenome
         , @ApiParam(value = "OncoTree(http://oncotree.info) tumor type name. The field supports OncoTree Code, OncoTree Name and OncoTree Main type. Example: Melanoma") @RequestParam(value = "tumorType", required = false) String tumorType
     ) throws ApiException, org.genome_nexus.ApiException, ApiHttpErrorException {
+        tumorTypeValidator.validate(tumorType);
         if (StringUtils.isEmpty(genomicLocation)) {
             throw new ApiHttpErrorException("genomicLocation is missing.", HttpStatus.BAD_REQUEST);
         }
@@ -106,6 +110,7 @@ public class GermlineAnnotationsApiController {
         if (body == null) {
             throw new ApiHttpErrorException("The request body is missing.", HttpStatus.BAD_REQUEST);
         }
+        tumorTypeValidator.validateQueries(body);
         LOG.info("POST /annotate/germline/mutations/byGenomicChange annotations count: {}", body.size());
         return new ResponseEntity<>(annotateMutationsByGenomicChange(body), HttpStatus.OK);
     }
@@ -125,6 +130,7 @@ public class GermlineAnnotationsApiController {
         , @ApiParam(value = "Reference genome, either GRCh37 or GRCh38. The default is GRCh37", required = false, defaultValue = "GRCh37") @RequestParam(value = "referenceGenome", required = false, defaultValue = "GRCh37") String referenceGenome
         , @ApiParam(value = "OncoTree(http://oncotree.info) tumor type name. The field supports OncoTree Code, OncoTree Name and OncoTree Main type. Example: Melanoma") @RequestParam(value = "tumorType", required = false) String tumorType
     ) throws ApiException, org.genome_nexus.ApiException, ApiHttpErrorException {
+        tumorTypeValidator.validate(tumorType);
         hgvsg = StringUtils.trim(hgvsg);
 
         if (StringUtils.isEmpty(hgvsg)) {
@@ -161,6 +167,7 @@ public class GermlineAnnotationsApiController {
         if (body == null) {
             throw new ApiHttpErrorException("The request body is missing.", HttpStatus.BAD_REQUEST);
         }
+        tumorTypeValidator.validateQueries(body);
         LOG.info("POST /annotate/germline/mutations/byHGVSg annotations count: {}", body.size());
         return new ResponseEntity<>(annotateMutationsByHGVSg(body), HttpStatus.OK);
     }
@@ -181,6 +188,7 @@ public class GermlineAnnotationsApiController {
         , @ApiParam(value = "OncoTree(http://oncotree.info) tumor type name. The field supports OncoTree Code, OncoTree Name and OncoTree Main type. Example: Melanoma") @RequestParam(value = "tumorType", required = false) String tumorType
         , @ApiParam(value = "List of inheritance mechanisms used to filter the returned genomic indicators. The special value CARRIER is matched against the genomic indicator name rather than the inheritance mechanism. Example: AUTOSOMAL_DOMINANT,CARRIER") @RequestParam(value = "inheritanceMechanisms", required = false) List<InheritanceMechanism> inheritanceMechanisms
     ) throws ApiException, org.genome_nexus.ApiException, ApiHttpErrorException {
+        tumorTypeValidator.validate(tumorType);
         hgvsc = StringUtils.trim(hgvsc);
 
         if (StringUtils.isEmpty(hgvsc)) {
@@ -219,6 +227,7 @@ public class GermlineAnnotationsApiController {
         if (body == null) {
             throw new ApiHttpErrorException("The request body is missing.", HttpStatus.BAD_REQUEST);
         }
+        tumorTypeValidator.validateQueries(body);
         LOG.info("POST /annotate/germline/mutations/byHGVSc annotations count: {}", body.size());
         return new ResponseEntity<>(annotateMutationsByHGVSc(body), HttpStatus.OK);
     }
