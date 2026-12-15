@@ -1,0 +1,84 @@
+package org.mskcc.cbio.oncokb.api.mcp;
+
+import java.nio.charset.StandardCharsets;
+
+/**
+ * Text helpers for tool output: bounding caller-controlled values echoed in messages, and
+ * shortening text without splitting a Unicode code point.
+ */
+final class McpText {
+    /** Longest caller-supplied value echoed back in a message, in code points. */
+    static final int MAX_ECHO_CODE_POINTS = 64;
+    static final String ELLIPSIS = "...";
+
+    private McpText() {
+    }
+
+    /**
+     * A caller-supplied value made safe to echo in a message: control and format characters
+     * (including line breaks and bidi controls) become {@code ?}, and anything past
+     * {@value #MAX_ECHO_CODE_POINTS} code points is replaced by {@value #ELLIPSIS}.
+     */
+    static String echo(String value) {
+        if (value == null) {
+            return "null";
+        }
+        StringBuilder out = new StringBuilder();
+        int count = 0;
+        for (int i = 0; i < value.length(); ) {
+            int codePoint = value.codePointAt(i);
+            i += Character.charCount(codePoint);
+            if (count == MAX_ECHO_CODE_POINTS) {
+                out.append(ELLIPSIS);
+                break;
+            }
+            int type = Character.getType(codePoint);
+            boolean unsafe = Character.isISOControl(codePoint) || type == Character.FORMAT
+                || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
+            out.appendCodePoint(unsafe ? '?' : codePoint);
+            count++;
+        }
+        return out.toString();
+    }
+
+    /**
+     * The longest prefix of {@code value} with at most {@code keepChars} UTF-16 chars that does not
+     * end inside a surrogate pair.
+     */
+    static String prefix(String value, int keepChars) {
+        int keep = Math.max(0, Math.min(keepChars, value.length()));
+        if (keep > 0 && keep < value.length() && Character.isHighSurrogate(value.charAt(keep - 1))
+            && Character.isLowSurrogate(value.charAt(keep))) {
+            keep--;
+        }
+        return value.substring(0, keep);
+    }
+
+    /**
+     * {@code value} shortened, on a code point boundary, so its UTF-8 encoding with
+     * {@code marker} appended is at most {@code maxBytes}; unchanged when it already fits.
+     */
+    static String truncateUtf8(String value, int maxBytes, String marker) {
+        if (utf8Length(value) <= maxBytes) {
+            return value;
+        }
+        int budget = maxBytes - utf8Length(marker);
+        StringBuilder out = new StringBuilder();
+        int used = 0;
+        for (int i = 0; i < value.length(); ) {
+            int codePoint = value.codePointAt(i);
+            int bytes = utf8Length(new String(Character.toChars(codePoint)));
+            if (used + bytes > budget) {
+                break;
+            }
+            out.appendCodePoint(codePoint);
+            used += bytes;
+            i += Character.charCount(codePoint);
+        }
+        return out.append(marker).toString();
+    }
+
+    static int utf8Length(String value) {
+        return value.getBytes(StandardCharsets.UTF_8).length;
+    }
+}
