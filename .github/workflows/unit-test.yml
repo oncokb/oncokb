@@ -65,8 +65,14 @@ jobs:
       - name: Run unit tests
         env:
           MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
+          ONCOKB_TRANSCRIPT_TOKEN: ${{ secrets.ONCOKB_TRANSCRIPT_TOKEN }} # required for validations
         run: |
+          if [ -z "${ONCOKB_TRANSCRIPT_TOKEN}" ]; then
+            echo "ONCOKB_TRANSCRIPT_TOKEN is not set. If this is a forked PR, GitHub does not pass base repo secrets to pull_request workflows." >&2
+            exit 1
+          fi
           mvn -ntp test -Djdbc.driverClassName=com.mysql.jdbc.Driver \
           -Djdbc.url='jdbc:mysql://127.0.0.1:3306/test?useUnicode=yes&characterEncoding=UTF-8' \
           -Djdbc.username=root \
-          -Djdbc.password=${MYSQL_ROOT_PASSWORD}
+          -Djdbc.password=${MYSQL_ROOT_PASSWORD} \
+          -Doncokb_transcript.token="${ONCOKB_TRANSCRIPT_TOKEN}"
