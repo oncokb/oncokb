@@ -2,6 +2,8 @@ package org.mskcc.cbio.oncokb.util;
 
 import com.google.common.cache.Cache;
 import org.junit.Test;
+import org.kohsuke.github.GHFileNotFoundException;
+import org.kohsuke.github.HttpException;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.client.HttpClientErrorException;
 
@@ -10,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -76,6 +79,28 @@ public class GitHubUtilsArchivedDataCacheTest {
         assertEquals(0, cache.size());
         assertEquals("content of v4.25/cancer_gene_list.json",
             GitHubUtils.getOncoKBData("v4.25", "cancer_gene_list.json", cache, fetcher()));
+    }
+
+    @Test
+    public void onlyADefiniteNotFoundIsRecordedAsMissing() {
+        GitHubUtils.recordIfMissing("v98.1", "cancerGeneList.json", new IOException("API rate limit reached"));
+        GitHubUtils.recordIfMissing("v98.1", "cancerGeneList.json", new HttpException(403, "Forbidden", "url", new IOException()));
+        GitHubUtils.recordIfMissing("v98.1", "cancerGeneList.json", new java.net.SocketTimeoutException());
+        GitHubUtils.recordIfMissing("v98.1", "cancerGeneList.json", new IllegalStateException("unexpected"));
+        assertFalse(GitHubUtils.isKnownMissing("v98.1", "cancerGeneList.json"));
+
+        GitHubUtils.recordIfMissing("v98.1", "cancerGeneList.json", new GHFileNotFoundException("404"));
+        assertTrue(GitHubUtils.isKnownMissing("v98.1", "cancerGeneList.json"));
+        assertFalse("per file", GitHubUtils.isKnownMissing("v98.1", "allCuratedGenes.json"));
+        assertFalse(GitHubUtils.isArchivedDataCached("v98.1", "cancerGeneList.json"));
+    }
+
+    /** getOncoKBData, which REST uses, keeps asking GitHub about a file recorded as missing. */
+    @Test
+    public void aMissingRecordDoesNotChangeWhatIsFetched() throws Exception {
+        GitHubUtils.recordIfMissing("v98.2", "cancerGeneList.json", new GHFileNotFoundException("404"));
+        Cache<List<String>, String> cache = GitHubUtils.newArchivedDataCache(16L * GitHubUtils.ARCHIVED_DATA_MIN_ENTRY_WEIGHT);
+        assertEquals("content of v98.2/cancerGeneList.json", GitHubUtils.getOncoKBData("v98.2", "cancerGeneList.json", cache, fetcher()));
     }
 
     @Test

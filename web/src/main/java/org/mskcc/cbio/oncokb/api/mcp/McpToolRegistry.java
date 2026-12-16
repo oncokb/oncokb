@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.mskcc.cbio.oncokb.apiModels.GeneticType;
+import org.mskcc.cbio.oncokb.apiModels.download.FileExtension;
+import org.mskcc.cbio.oncokb.apiModels.download.FileName;
 import org.mskcc.cbio.oncokb.cache.CacheFetcher;
 import org.mskcc.cbio.oncokb.model.CopyNumberAlterationType;
 import org.mskcc.cbio.oncokb.model.GeneType;
@@ -55,7 +57,7 @@ public class McpToolRegistry {
     private static final String GENOMIC_LOCATION = "Genomic location following TCGA MAF format. Example: 7,140453136,140453136,A,T";
     private static final String HGVSG = "HGVS genomic format following HGVS nomenclature. Example: 7:g.140453136A>T";
     private static final String HGVSC = "HGVS cDNA format following HGVS nomenclature. Example: EGFR:c.2369C>T";
-    private static final String VERSION = "The data release version as a string, for example v4.25 or v4.30_patch_1. Omit it for the currently loaded data.";
+    private static final String VERSION = "An existing data release, as a string with the leading v, for example v4.25 or v4.30_patch_1. Omit it for the currently loaded data.";
     /**
      * Accepted {@code version} values: OncoKB data release names as listed on the data download
      * page and used as directory names under RELEASE/ in the data repository ({@code v1.8} ...
@@ -97,6 +99,8 @@ public class McpToolRegistry {
 
     @Autowired
     CancerGeneService cancerGeneService;
+
+    McpDataReleases dataReleases = new McpDataReleases();
 
     // Keyed by tool name, in the order tools/list returns them.
     private Map<String, McpTool> tools;
@@ -296,7 +300,7 @@ public class McpToolRegistry {
                 .integer("offset", PAGE_OFFSET, 0, 0, Integer.MAX_VALUE),
             args -> {
                 McpCompaction.GenePage page = genePage(args, false);
-                String version = dataReleaseVersion(args.strictString("version"));
+                String version = existingDataReleaseVersion(args.string("version"), FileName.CANCER_GENE_LIST);
                 ObjectNode result = McpCompaction.pageGenes(mapper.valueToTree(body(cancerGeneService.getCancerGeneList(version))), page,
                     gene -> gene.path("oncokbAnnotated").asBoolean(false));
                 return geneListProvenance(result, version, Collections.singletonMap("cancerGeneList", CANCER_GENES_PAGE));
@@ -315,7 +319,7 @@ public class McpToolRegistry {
             args -> {
                 boolean includeEvidence = args.bool("includeEvidence", false);
                 McpCompaction.GenePage page = genePage(args, includeEvidence);
-                String version = dataReleaseVersion(args.strictString("version"));
+                String version = existingDataReleaseVersion(args.string("version"), FileName.ALL_CURATED_GENES);
                 ObjectNode result = McpCompaction.pageGenes(mapper.valueToTree(body(cancerGeneService.getAllCuratedGenes(
                     version,
                     includeEvidence,
@@ -405,10 +409,23 @@ public class McpToolRegistry {
     }
 
     /**
-     * The gene-list tools' {@code version} argument, checked against
-     * {@link #DATA_RELEASE_VERSION}. Only an omitted argument (null here) means the loaded data;
-     * any supplied value, including an empty or blank string, must fully match, or it is a tool
-     * error that echoes only a sanitized, truncated value.
+     * The gene-list tools' {@code version} argument, checked first against
+     * {@link #DATA_RELEASE_VERSION} and then against the releases that exist (see
+     * {@link McpDataReleases}).
+     */
+    private String existingDataReleaseVersion(String version, FileName file) throws McpToolException {
+        String wellFormed = dataReleaseVersion(version);
+        if (wellFormed != null) {
+            dataReleases.check(wellFormed, file.getName() + FileExtension.JSON.getExtension());
+        }
+        return wellFormed;
+    }
+
+    /**
+     * Checks the form of a {@code version} argument. Only an argument that was not given (null here)
+     * means the loaded data; any other value, including an empty or blank string, must fully match
+     * {@link #DATA_RELEASE_VERSION}, or it is a tool error that echoes only a sanitized, truncated
+     * value.
      */
     static String dataReleaseVersion(String version) throws McpToolException {
         if (version == null) {

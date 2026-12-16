@@ -47,6 +47,8 @@ public class McpToolRegistryTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private MockMvc mvc;
     private StubCancerGeneService cancerGenes;
+    private McpToolRegistry registry;
+    private List<String> releaseChecks;
 
     @Before
     public void setUp() {
@@ -59,10 +61,22 @@ public class McpToolRegistryTest {
         tools.somaticAnnotationService = new StubSomaticService();
         cancerGenes = new StubCancerGeneService();
         tools.cancerGeneService = cancerGenes;
+        releaseChecks = new ArrayList<>();
+        tools.dataReleases = new McpDataReleases() {
+            @Override
+            void check(String version, String fileName) throws McpToolException {
+                releaseChecks.add(version + "/" + fileName);
+                if ("v99.9".equals(version)) {
+                    throw new McpToolException("Unknown data release 'v99.9'.");
+                }
+            }
+        };
         tools.registerTools();
+        registry = tools;
         McpController controller = new McpController();
         controller.toolRegistry = tools;
         controller.resourceRegistry = new McpResourceRegistry();
+        controller.resourceRegistry.registerResources();
         mvc = MockMvcBuilders.standaloneSetup(controller).build();
     }
 
@@ -174,6 +188,7 @@ public class McpToolRegistryTest {
         assertNull("not OncoKB-annotated, so no gene page", structured.at("/genes/0").get("genePage"));
         assertFalse(structured.get("hasMore").asBoolean());
         assertEquals("the requested data version", "v4.0", structured.at("/provenance/dataVersion").asText());
+        assertEquals("[v4.0/cancerGeneList.json]", releaseChecks.toString());
         assertEquals("v4.0", cancerGenes.lastVersion);
     }
 
@@ -187,7 +202,9 @@ public class McpToolRegistryTest {
         List<String> invalid = Arrays.asList("../RELEASE", "..", ".", "v4.25/..", "v4.25/../v4.24", "/v4.25", "v4.25/",
             "v4.25%2F..", "%2e%2e", "v4..25", "v4.", ".4", "v4.25 ", " v4.25", "v4.25\n", "V4.25", "vv4.25", "v4.25_patch",
             "v4.25_patch_", "v4.25_PATCH_1", "v4.25-beta", "latest", "v\u0663.1", "v1.2.3.4.5", "v1234.1", "v4.25\u0000",
-            "\u202ev4.25", "v4.25;rm", "v4.25?x=1", "v4.25#x", "v4.25\\..");
+            "\u202ev4.25", "v4.25;rm", "v4.25?x=1", "v4.25#x", "v4.25\\..",
+            // Empty and blank strings were given, so they do not mean "the loaded data".
+            "", " ", "   ", "\t");
         for (String tool : Arrays.asList("utils_cancerGeneList", "utils_allCuratedGenes")) {
             for (String version : invalid) {
                 cancerGenes.calls = 0;
@@ -203,44 +220,129 @@ public class McpToolRegistryTest {
             assertTrue(longValue.get("isError").asBoolean());
             assertTrue(longValue.at("/content/0/text").asText().length() < 300);
         }
+        assertTrue("malformed versions are refused before the release check", releaseChecks.isEmpty());
     }
 
     @Test
-    public void geneListVersionAcceptsReleaseNamesAndOnlyOmissionMeansLatest() throws Exception {
+    public void geneListVersionAcceptsReleaseNamesAndLeavingItOutMeansLatest() throws Exception {
         for (String tool : Arrays.asList("utils_cancerGeneList", "utils_allCuratedGenes")) {
             for (String version : Arrays.asList("v4.25", "4.25", "v1.9_patch_1", "v4.30_patch_1", "v7.8", "v1.10_patch_1", "v3.0")) {
                 JsonNode result = call(tool, versionArgument(version));
                 assertFalse(tool + " " + version, result.has("isError") && result.get("isError").asBoolean());
                 assertEquals(tool + " " + version, version, cancerGenes.lastVersion);
             }
-            cancerGenes.lastVersion = "unset";
-            JsonNode omitted = call(tool, "{}");
-            assertFalse(omitted.has("isError") && omitted.get("isError").asBoolean());
-            assertNull(cancerGenes.lastVersion);
+            for (String none : Arrays.asList("{}", "{\"version\":null}")) {
+                cancerGenes.lastVersion = "unset";
+                releaseChecks.clear();
+                JsonNode omitted = call(tool, none);
+                assertFalse(omitted.has("isError") && omitted.get("isError").asBoolean());
+                assertNull(cancerGenes.lastVersion);
+                assertTrue(releaseChecks.isEmpty());
+                assertEquals("v-loaded", omitted.at("/structuredContent/provenance/dataVersion").asText());
+            }
         }
     }
 
-    /** A supplied version must be a JSON string that fully matches: empty, blank and non-strings are errors. */
     @Test
-    public void geneListVersionRejectsEmptyBlankAndNonStrings() throws Exception {
+    public void unknownReleaseIsAToolErrorBeforeTheServiceRuns() throws Exception {
         for (String tool : Arrays.asList("utils_cancerGeneList", "utils_allCuratedGenes")) {
-            for (String blank : Arrays.asList("", " ", "   ", "\t")) {
-                cancerGenes.calls = 0;
-                JsonNode result = call(tool, versionArgument(blank));
-                assertTrue(tool + " '" + blank + "'", result.get("isError").asBoolean());
-                assertTrue(result.at("/content/0/text").asText().startsWith("Invalid version '"));
-                assertEquals(0, cancerGenes.calls);
-            }
-            for (String json : Arrays.asList("4.25", "4", "425e-2", "true", "null", "[\"v4.25\"]", "{\"v\":\"v4.25\"}")) {
-                cancerGenes.calls = 0;
-                JsonNode result = call(tool, "{\"version\":" + json + "}");
-                String label = tool + " " + json;
-                assertTrue(label, result.get("isError").asBoolean());
-                assertTrue(label + " " + result.at("/content/0/text").asText(),
-                    result.at("/content/0/text").asText().startsWith("Argument 'version' must be a string, not "));
-                assertEquals(label, 0, cancerGenes.calls);
+            JsonNode result = call(tool, versionArgument("v99.9"));
+            assertTrue(result.get("isError").asBoolean());
+            assertEquals("Unknown data release 'v99.9'.", result.at("/content/0/text").asText());
+        }
+        assertEquals("[v99.9/cancerGeneList.json, v99.9/allCuratedGenes.json]", releaseChecks.toString());
+        assertEquals(0, cancerGenes.calls);
+    }
+
+    /** Driven by the schemas, so an argument added later is covered too. */
+    @Test
+    public void everyStringArgumentMustBeAJsonString() throws Exception {
+        int checked = 0;
+        for (McpTool tool : registry.getTools()) {
+            for (String name : McpSchema.propertyNames(tool.inputSchema)) {
+                JsonNode property = tool.inputSchema.at("/properties/" + name);
+                if (!property.get("type").asText().equals("string")) {
+                    continue;
+                }
+                checked++;
+                for (String[] value : new String[][]{{"5", "a number"}, {"4.25", "a number"}, {"true", "a boolean"}, {"[\"x\"]", "an array"}, {"{\"x\":1}", "an object"}}) {
+                    JsonNode result = call(tool.name, arguments(tool, name, value[0]));
+                    String label = tool.name + " " + name + "=" + value[0];
+                    assertTrue(label, result.get("isError").asBoolean());
+                    assertEquals(label, "Argument '" + name + "' must be a string, not " + value[1] + ".", result.at("/content/0/text").asText());
+                }
             }
         }
+        assertTrue("checked " + checked, checked >= 40);
+        assertEquals(0, cancerGenes.calls);
+    }
+
+    @Test
+    public void explicitNullMeansNotGivenForEveryArgument() throws Exception {
+        // Arguments are read before the service is called, which then fails as "internal".
+        registry.somaticAnnotationService = null;
+        for (McpTool tool : registry.getTools()) {
+            for (String name : McpSchema.propertyNames(tool.inputSchema)) {
+                JsonNode result = call(tool.name, arguments(tool, name, "null"));
+                String label = tool.name + " " + name;
+                if (isRequired(tool, name)) {
+                    assertEquals(label, "Missing required argument '" + name + "'.", result.at("/content/0/text").asText());
+                } else {
+                    assertFalse(label + " " + result, "invalid_request".equals(result.at("/structuredContent/error/kind").asText()));
+                }
+            }
+        }
+    }
+
+    @Test
+    public void listArgumentsTakeOnlyStrings() throws Exception {
+        for (String[] bad : new String[][]{{"[1]", "must be an array of strings; element 0 is a number."}, {"[\"TSG\",null]", "element 1 is null."}, {"7", "not a number."}}) {
+            JsonNode result = call("utils_cancerGeneList", "{\"geneTypes\":" + bad[0] + "}");
+            assertTrue(bad[0], result.get("isError").asBoolean());
+            assertTrue(result.at("/content/0/text").asText(), result.at("/content/0/text").asText().endsWith(bad[1]));
+        }
+        assertEquals(1, call("utils_cancerGeneList", "{\"geneTypes\":\"TSG, NEITHER\"}").at("/structuredContent/total").asInt());
+    }
+
+    /** Integer and boolean arguments still take their JSON type or the text REST accepts. */
+    @Test
+    public void integerAndBooleanArgumentsStillTakeNumbersAndText() throws Exception {
+        for (String arguments : Arrays.asList(
+            "{\"entrezGeneId\":673,\"proteinStart\":600,\"proteinEnd\":600,\"alteration\":\"V600E\",\"treatmentLimit\":1}",
+            "{\"entrezGeneId\":\"673\",\"proteinStart\":\"600\",\"proteinEnd\":\"600\",\"alteration\":\"V600E\",\"treatmentLimit\":\"1\"}")) {
+            JsonNode result = call("annotate_mutations_byProteinChange", arguments);
+            assertFalse(result.toString(), result.get("isError").asBoolean());
+            assertEquals(673, lastEntrezGeneId.intValue());
+            assertEquals(600, lastProteinStart.intValue());
+            assertEquals(1, result.at("/structuredContent/treatments").size());
+        }
+        assertEquals(1, call("utils_cancerGeneList", "{\"limit\":1,\"offset\":\"1\"}").at("/structuredContent/offset").asInt());
+        call("utils_allCuratedGenes", "{\"includeEvidence\":\"true\"}");
+        assertTrue(cancerGenes.lastIncludeEvidence);
+        for (String bad : Arrays.asList("true", "67.5", "[673]", "\"BRAF\"")) {
+            assertTrue(bad, call("annotate_mutations_byProteinChange", "{\"entrezGeneId\":" + bad + "}").get("isError").asBoolean());
+        }
+    }
+
+    /** The tool's required arguments with valid values, and {@code name} set to a JSON literal. */
+    private String arguments(McpTool tool, String name, String json) {
+        StringBuilder arguments = new StringBuilder("{\"" + name + "\":" + json);
+        for (JsonNode required : tool.inputSchema.path("required")) {
+            if (!required.asText().equals(name)) {
+                String value = tool.inputSchema.at("/properties/" + required.asText() + "/enum/0").asText("x");
+                arguments.append(",\"").append(required.asText()).append("\":\"").append(value.isEmpty() ? "x" : value).append('"');
+            }
+        }
+        return arguments.append('}').toString();
+    }
+
+    private static boolean isRequired(McpTool tool, String name) {
+        for (JsonNode required : tool.inputSchema.path("required")) {
+            if (required.asText().equals(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Test
@@ -282,9 +384,14 @@ public class McpToolRegistryTest {
         return treatment;
     }
 
-    private static class StubSomaticService extends SomaticAnnotationService {
+    private Integer lastEntrezGeneId;
+    private Integer lastProteinStart;
+
+    private class StubSomaticService extends SomaticAnnotationService {
         @Override
         public SomaticIndicatorQueryResp annotateMutationByProteinChange(String hugoSymbol, Integer entrezGeneId, String proteinChange, String referenceGenome, String consequence, Integer proteinStart, Integer proteinEnd, String tumorType, String evidenceTypes) {
+            lastEntrezGeneId = entrezGeneId;
+            lastProteinStart = proteinStart;
             // The real constructor reads the data version from the database-backed cache, so skip it.
             SomaticIndicatorQueryResp response = new ObjenesisStd().newInstance(SomaticIndicatorQueryResp.class);
             // Query's setters also reach database-backed utilities; set the fields directly.

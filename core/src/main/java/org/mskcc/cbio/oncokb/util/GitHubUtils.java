@@ -4,10 +4,14 @@ import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.sun.mail.iap.ByteArray;
 import org.apache.commons.io.IOUtils;
+import org.kohsuke.github.AbuseLimitHandler;
 import org.kohsuke.github.GHBlob;
 import org.kohsuke.github.GHContent;
+import org.kohsuke.github.GHFileNotFoundException;
 import org.kohsuke.github.GHRepository;
 import org.kohsuke.github.GitHub;
+import org.kohsuke.github.GitHubBuilder;
+import org.kohsuke.github.RateLimitHandler;
 import org.mskcc.cbio.oncokb.apiModels.download.DownloadAvailability;
 import org.mskcc.cbio.oncokb.apiModels.download.FileExtension;
 import org.mskcc.cbio.oncokb.apiModels.download.FileName;
@@ -18,8 +22,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static org.mskcc.cbio.oncokb.util.FileUtils.getFileName;
@@ -46,6 +52,20 @@ public class GitHubUtils {
      * ({@link #getOncoKBDataInBytes}) are not cached.
      */
     private static final Cache<List<String>, String> ARCHIVED_DATA = newArchivedDataCache(ARCHIVED_DATA_CACHE_MAX_CHARS);
+
+    static final long MISSING_DATA_CACHE_MINUTES = 30;
+    private static final int MISSING_DATA_CACHE_MAX_ENTRIES = 1000;
+
+    /**
+     * (version, file name) pairs GitHub has definitely answered do not exist: the release directory
+     * is not there, or it was listed and does not hold the file. Rate-limit, network and other
+     * errors are never recorded. Only a hint for callers that want to avoid a repeat lookup (see
+     * {@link #isKnownMissing}); {@link #getOncoKBData} does not consult it.
+     */
+    private static final Cache<List<String>, Boolean> MISSING_DATA = CacheBuilder.newBuilder()
+        .maximumSize(MISSING_DATA_CACHE_MAX_ENTRIES)
+        .expireAfterWrite(MISSING_DATA_CACHE_MINUTES, TimeUnit.MINUTES)
+        .build();
 
     interface DataFetcher {
         String fetch(String version, String fileName) throws IOException, NoPropertyException;
@@ -98,6 +118,7 @@ public class GitHubUtils {
         try {
             contents = repo.getDirectoryContent("/RELEASE/" + version);
         } catch (Exception e) {
+            recordIfMissing(version, fileName, e);
             // in this case, is the directory is not available.
             throw new HttpClientErrorException(HttpStatus.NOT_FOUND);
         }
@@ -108,8 +129,52 @@ public class GitHubUtils {
             GHBlob ghBlob = repo.getBlob(sha);
             return ghBlob;
         } else {
+            MISSING_DATA.put(Arrays.asList(version, fileName), true);
             throw new HttpClientErrorException(HttpStatus.NOT_FOUND);
         }
+    }
+
+    /**
+     * Records the file as missing only when GitHub answered 404 for the release directory.
+     */
+    static void recordIfMissing(String version, String fileName, Exception failure) {
+        if (failure instanceof GHFileNotFoundException) {
+            MISSING_DATA.put(Arrays.asList(version, fileName), true);
+        }
+    }
+
+    /**
+     * Whether GitHub answered within the last {@value #MISSING_DATA_CACHE_MINUTES} minutes that this
+     * release file does not exist. False when it was not looked up or the lookup failed otherwise.
+     */
+    public static boolean isKnownMissing(String version, String fileName) {
+        return MISSING_DATA.getIfPresent(Arrays.asList(version, fileName)) != null;
+    }
+
+    /** Whether {@link #getOncoKBData} would answer from memory, without calling GitHub. */
+    public static boolean isArchivedDataCached(String version, String fileName) {
+        return ARCHIVED_DATA.getIfPresent(Arrays.asList(version, fileName)) != null;
+    }
+
+    /**
+     * The names of the data releases in the data repository (the directories under RELEASE/, such as
+     * {@code v4.25} and {@code v4.30_patch_1}). Costs two GitHub API calls however many releases
+     * there are. Unlike the other calls here it fails at once when the token is rate limited,
+     * instead of sleeping until the limit resets, so it is safe to call while serving a request.
+     */
+    public static Set<String> getReleaseNames() throws IOException, NoPropertyException {
+        GitHub github = new GitHubBuilder()
+            .withOAuthToken(getDataAccessToken())
+            .withRateLimitHandler(RateLimitHandler.FAIL)
+            .withAbuseLimitHandler(AbuseLimitHandler.FAIL)
+            .build();
+        Set<String> names = new LinkedHashSet<>();
+        for (GHContent content : github.getRepository(ONCOKB_DATA_REPO).getDirectoryContent("/RELEASE/")) {
+            if (content.isDirectory()) {
+                names.add(content.getName());
+            }
+        }
+        return names;
     }
 
     public static String getOncoKBSqlDumpFileName(String version) {
@@ -183,12 +248,16 @@ public class GitHubUtils {
         return downloadAvailabilities;
     }
 
-    private static GitHub getGitHubConnection() throws IOException, NoPropertyException {
+    private static String getDataAccessToken() throws NoPropertyException {
         String token = PropertiesUtils.getProperties(ONCOKB_DATA_ACCESS_TOKEN_PROPERTY_NAME);
         if (token == null) {
             throw new NoPropertyException("The data access token is not available.");
         }
-        return GitHub.connectUsingOAuth(token);
+        return token;
+    }
+
+    private static GitHub getGitHubConnection() throws IOException, NoPropertyException {
+        return GitHub.connectUsingOAuth(getDataAccessToken());
     }
 
     private static GHRepository getOncoKBDataRepo() throws IOException, NoPropertyException {

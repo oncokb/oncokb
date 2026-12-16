@@ -7,14 +7,24 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
  * Typed access to the {@code arguments} object of a tools/call request.
  * <p>
- * Values are read the way Spring MVC binds the matching REST query parameters, so a tool accepts
- * what the REST endpoint accepts. Each value may be given as a JSON value of the natural type or as
- * a string. A missing or null argument reads as null unless a default is given.
+ * The same rules apply to every tool:
+ * <ul>
+ *     <li>An omitted argument and an explicit JSON {@code null} mean the same thing: not given. An
+ *     optional argument then takes its default; a required one is a "missing" tool error. Many
+ *     clients send {@code null} for every optional argument they leave out.</li>
+ *     <li>An argument declared {@code string} (enums included) must be a JSON string. A number,
+ *     boolean, array or object is a tool error, never coerced to text.</li>
+ *     <li>A list argument is a JSON array of strings, or one comma-separated string, as the REST
+ *     query parameter takes it. A {@code null} or non-string element is a tool error.</li>
+ *     <li>Integer and boolean arguments take the JSON type, or the text Spring MVC accepts for the
+ *     matching REST query parameter ({@code "673"}, {@code "true"}).</li>
+ * </ul>
  */
 final class McpArguments {
     private final JsonNode arguments;
@@ -43,31 +53,15 @@ final class McpArguments {
         return string(name, null);
     }
 
-    /**
-     * An argument that, when given at all, must be a JSON string: null only when the argument is
-     * omitted. Unlike {@link #string}, an explicit JSON null, a number or a boolean is an error
-     * rather than read as absent or coerced to text.
-     */
-    String strictString(String name) throws McpToolException {
-        JsonNode value = arguments == null ? null : arguments.get(name);
-        if (value == null) {
-            return null;
-        }
-        if (!value.isTextual()) {
-            throw new McpToolException("Argument '" + name + "' must be a string, not " + jsonType(value) + ".");
-        }
-        return value.textValue();
-    }
-
     String string(String name, String defaultValue) throws McpToolException {
         JsonNode value = value(name);
         if (value == null) {
             return defaultValue;
         }
-        if (!value.isValueNode()) {
-            throw new McpToolException("Argument '" + name + "' must be a single value, not an object or array.");
+        if (!value.isTextual()) {
+            throw new McpToolException("Argument '" + name + "' must be a string, not " + jsonType(value) + ".");
         }
-        return value.asText();
+        return value.textValue();
     }
 
     String requiredString(String name) throws McpToolException {
@@ -86,7 +80,7 @@ final class McpArguments {
         if (value.isIntegralNumber() && value.canConvertToInt()) {
             return value.intValue();
         }
-        String text = string(name).trim();
+        String text = scalarText(name, value).trim();
         // Spring MVC binds an empty query parameter to null for Integer.
         if (text.isEmpty()) {
             return null;
@@ -107,7 +101,7 @@ final class McpArguments {
             return value.booleanValue();
         }
         // Same spellings Spring MVC accepts for a Boolean query parameter.
-        String text = string(name).trim().toLowerCase();
+        String text = scalarText(name, value).trim().toLowerCase(Locale.ROOT);
         if (Arrays.asList("true", "on", "yes", "1").contains(text)) {
             return true;
         }
@@ -130,26 +124,13 @@ final class McpArguments {
      * how the REST endpoint takes a multi-valued query parameter.
      */
     <E extends Enum<E>> List<E> enumList(String name, Class<E> type) throws McpToolException {
-        JsonNode value = value(name);
-        if (value == null) {
+        List<String> items = stringList(name);
+        if (items == null) {
             return null;
-        }
-        List<String> items = new ArrayList<>();
-        if (value.isArray()) {
-            for (JsonNode item : value) {
-                if (!item.isValueNode()) {
-                    throw new McpToolException("Argument '" + name + "' must be an array of strings.");
-                }
-                items.add(item.asText());
-            }
-        } else {
-            items.addAll(Arrays.asList(string(name).split(",")));
         }
         List<E> result = new ArrayList<>();
         for (String item : items) {
-            if (!item.trim().isEmpty()) {
-                result.add(toEnum(name, item.trim(), type));
-            }
+            result.add(toEnum(name, item, type));
         }
         return result;
     }
@@ -193,6 +174,14 @@ final class McpArguments {
         } catch (IllegalArgumentException e) {
             throw new McpToolException("Invalid value '" + McpText.echo(text) + "' for argument '" + name + "'. Allowed values: " + StringUtils.join(type.getEnumConstants(), ", ") + ".");
         }
+    }
+
+    /** The text of an integer or boolean argument given in some other scalar form. */
+    private static String scalarText(String name, JsonNode value) throws McpToolException {
+        if (!value.isValueNode()) {
+            throw new McpToolException("Argument '" + name + "' must be a single value, not " + jsonType(value) + ".");
+        }
+        return value.asText();
     }
 
     private JsonNode value(String name) {
