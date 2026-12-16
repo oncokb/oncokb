@@ -7,8 +7,8 @@ need no OncoKB token, LLM key or licensed data.
 
 | Layer | Tests | What it covers |
 | --- | --- | --- |
-| A, protocol | `tests/test_protocol.py` | SDK initialize/initialized, ping, tools/list contract, resources list/read, prompts list/get, tool error vs JSON-RPC error |
-| A, transport | `tests/test_transport.py` | Raw HTTP: JSON content type, 202 for notifications, 405 for GET/DELETE, version header/negotiation, Origin allowlist + CORS, 64 KiB body limit, batch/parse errors, gateway secret (missing/wrong/duplicate 403, correct OK), gene-list version validation |
+| A, protocol | `tests/test_protocol.py` | SDK initialize/initialized, ping, tools/list contract, `get_guide` vs the guide resources, strict string arguments, text-only summaries, resources list/read, prompts list/get, tool error vs JSON-RPC error |
+| A, transport | `tests/test_transport.py` | Raw HTTP: JSON content type, 202 for notifications, 405 for GET/DELETE, version header/negotiation, Origin allowlist + CORS, 64 KiB body limit, batch/parse errors, gateway secret (missing/wrong/duplicate 403, correct OK), gene-list version validation (malformed and unknown releases) |
 | A, gold | `tests/test_gold.py` + `cases/gold.yaml` | Field-level facts from the demo dump (calls, levels, regimens, Dx/Px, CNA/SV, lists, boundaries) |
 | B, parity | `tests/test_parity.py` + `cases/parity.yaml` | MCP `detail=full` (and every page of a gene list) vs the REST body from the same server (protein, SV, CNA, list/metadata), plus a check that each compact default is a faithful summary of the same REST answer |
 | compact | `tests/test_compact.py`, `tests/test_paging_walk.py` + `cases/compact.yaml` | Compact annotation output, gene-list paging (walk through cap-cut pages) and the 32 KB result cap |
@@ -83,7 +83,11 @@ fails (it is never skipped).
 - Gene-list tools return paged objects (`total`, `offset`, `limit`, `returned`, `hasMore`,
   `nextOffset`, `genes`), each gene with a `genePage` link; `utils_allCuratedGenes` defaults
   `includeEvidence` to false (REST: true) and then leaves `summary`/`background` out.
-- Every result has a `provenance` object (data version, citation, disclaimer, oncokb.org links).
+- Every data result has a `provenance` object (data version, citation, disclaimer, oncokb.org links).
+- `get_guide` is the only tool with no REST endpoint. It returns a guide resource's Markdown as text
+  content, with no `structuredContent`.
+- String arguments must be JSON strings, and `null` means the argument was not given.
+- A gene-list `version` must be an existing data release; REST answers with the HTTP status instead.
 - Results are capped at 32 KB (`mcp.max_result_bytes`). A cut answer carries `truncation` with the
   JSON pointer, original and returned size of every cut, and counts are recomputed after the cut.
 

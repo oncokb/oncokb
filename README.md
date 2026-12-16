@@ -72,25 +72,63 @@ The enterprise build contains a [Model Context Protocol](https://modelcontextpro
 | --- | --- | --- |
 | `mcp.enabled` | `false` | Set to `true` to register the endpoint. Only enable it on the gateway-fronted deployment; authentication, rate limiting and usage counting are done by the gateway. |
 | `mcp.gateway_secret` | _(none)_ | Shared secret the oncokb-public gateway sends in the `X-OncoKB-Gateway-Token` header. Required when `mcp.enabled=true`: unset, blank, shorter than 32 characters, or containing anything but visible ASCII (or a comma) stops startup (the error names the property, never the value). Every request to `/api/v1/mcp`, any method, without exactly one matching header gets 403 with a JSON-RPC error (`id: null`) and no CORS headers. Compared in constant time and never logged. Set it from a secret (e.g. `-Dmcp.gateway_secret=...` in the manifest args, value from a k8s Secret), identical to the gateway's. Not read when MCP is off. |
-| `mcp.allowed_origins` | _(empty)_ | Comma-separated browser origins allowed to call the endpoint, each exactly a concrete `http(s)://host[:port]` (no trailing slash or path, port 1-65535); `*`, other wildcards and malformed entries fail startup. Requests without an `Origin` header are allowed; any other `Origin`, repeated `Origin` headers or a comma-joined value get 403. |
+| `mcp.allowed_origins` | _(empty)_ | Comma-separated browser origins allowed to call the endpoint, each exactly a concrete `http(s)://host[:port]` (no trailing slash or path, port 1-65535); `*`, other wildcards and malformed entries fail startup. Requests without an `Origin` header are allowed; any other `Origin`, repeated `Origin` headers or a comma-joined value get 403. **Has no effect on traffic through the gateway today**, see [Browser clients](#browser-clients-and-mcpallowed_origins). |
 | `mcp.max_request_bytes` | `65536` | Largest accepted request body; larger requests get 413. |
 | `mcp.max_result_bytes` | `32768` | Largest serialized tool result, error results included; values below `4096` stop startup. Larger results are cut deterministically (trailing array elements, then long strings) and carry a `truncation` object listing every cut; counts, `hasMore` and `nextOffset` are recomputed from what is left, so nothing is dropped silently. |
 
 Properties can be set in `config.properties` or as JVM system properties (e.g. `-Dmcp.enabled=true`).
 Request and response bodies on `/api/v1/mcp` are never logged, even with `org.mskcc` at DEBUG; only
-the method, path and status lines are. The gene-list tools' `version` argument accepts only data
-release names (`v4.25`, `v4.30_patch_1`), given as a JSON string; only omitting it selects the loaded data; archived release files are cached in memory by
-(version, file name).
+the method, path and status lines are.
 The `public-api` build never includes the MCP endpoint, regardless of these properties.
+
+#### Browser clients and `mcp.allowed_origins`
+
+Leave `mcp.allowed_origins` empty unless something in front of core forwards the browser's `Origin`:
+
+- The oncokb-public gateway (oncokb-public#1459) sends core only `Content-Type`, `Accept`,
+  `MCP-Protocol-Version` and `Mcp-Session-Id` from the client's request, plus its own token. It does
+  not forward `Origin`, so core sees every gateway request as one without an origin and this setting
+  is never consulted. Browser access through the gateway is decided by the gateway's own CORS rules.
+- A browser cannot call core directly either. Core checks `X-OncoKB-Gateway-Token` before anything
+  else, and a CORS preflight (`OPTIONS`) never carries custom headers, so it gets 403 whatever
+  origins are listed.
+
+The check is kept as defence in depth, and takes effect if the gateway starts forwarding `Origin`.
+
+#### Tool arguments
+
+The same rules apply to every tool:
+
+- An explicit `null` means the argument was not given, the same as leaving it out: an optional
+  argument takes its default, a required one is a "missing" tool error.
+- An argument declared `string` (enums included) must be a JSON string. A number, boolean, array or
+  object is a tool error; it is never turned into text (`4.10` would become `4.1`).
+- List arguments take a JSON array of strings or one comma-separated string.
+- Integer and boolean arguments (`entrezGeneId`, positions, `limit`, `includeEvidence`, ...) take the
+  JSON type or the text REST accepts (`673` or `"673"`).
+
+The gene-list tools' `version` must be the name of an existing data release, with its leading `v`
+(`v4.25`, `v4.30_patch_1`). Archived release files are cached in memory by (version, file name). So
+that made-up versions cannot use up the GitHub rate limit, a version that is not in core's own release
+list is checked against the release names on GitHub, read at most once every 5 minutes. If that list
+cannot be read, the tool says the version could not be checked rather than that it does not exist,
+and retries after a minute; releases already known keep working. A release published since the last
+read can be refused for up to 5 minutes. A file GitHub says a release does not have is remembered for
+30 minutes; rate-limit and network errors never are. The REST endpoints are not affected: they accept
+the versions they always did.
+
+#### Guides, prompts and output
 
 Clients can discover guide resources through `resources/list` and read them with `resources/read`:
 `oncokb://guides/index`, `oncokb://guides/overview`, `oncokb://guides/evidence-levels`,
 `oncokb://guides/tumor-types` and `oncokb://guides/pitfalls` (all `text/markdown`, loaded from the
-classpath). The endpoint also advertises the `prompts` capability: `prompts/list` offers
+classpath). Many clients do not let the model read resources, so the `get_guide` tool returns the same
+text by name (`{"name": "overview"}`) as plain text content, without `structuredContent` or
+`provenance`. The endpoint also advertises the `prompts` capability: `prompts/list` offers
 `oncokb_overview` and `annotate_alteration`, and `prompts/get` returns their text templates.
 
-The system prompt (the `initialize` result's `instructions`, which point clients at the overview
-guide) is the Markdown file `web/src/main/resources/mcp/system-prompt.md`, and the two prompt texts
+The system prompt (the `initialize` result's `instructions`, which hold the key safety rules and
+point clients at the overview guide) is the Markdown file `web/src/main/resources/mcp/system-prompt.md`, and the two prompt texts
 are `web/src/main/resources/mcp/prompts/<name>.md` (`{question}` is filled in from the prompt
 argument). They are read from the classpath once at startup (guides are read when requested), so editing their
 wording needs no Java change, only a rebuild. They are served as written except that trailing
@@ -100,10 +138,12 @@ disabled, and the `public-api` build, never read them. Keep the licensing paragr
 three files; `McpSystemPromptTest` checks it.
 
 Tool output is shaped in the MCP layer only (REST responses are unchanged): annotation tools return a compact summary
-with the highest-level therapeutic evidence rows, each labelled `sensitivity` or `resistance` (`treatmentLimit`, default 5), unless `detail: "full"` is passed; the cancer gene list and
+with the highest-level therapeutic evidence rows, each labelled `sensitivity` or `resistance` (`treatmentLimit`, default 5), and only counts and highest levels for diagnostic and prognostic evidence, unless `detail: "full"` is passed; the cancer gene list and
 curated gene tools are filtered (`hugoSymbols`, `geneTypes`) and paged (`limit` default 50, max 500; `offset`), with
-curated gene evidence opt-in; and every result carries a `provenance` object (data version, oncokb.org links, citation,
-research-use disclaimer).
+curated gene evidence opt-in; and every data result carries a `provenance` object (data version, oncokb.org links, citation,
+research-use disclaimer). The data is in `structuredContent`; the text content is a summary of at most
+930 bytes that is safe to read on its own (calls, levels, row counts, what is resistance, what was cut)
+but does not list the evidence rows, so a client should forward `structuredContent` to the model.
 
 Run the MCP tests without a database using:
 

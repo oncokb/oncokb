@@ -17,6 +17,7 @@ EXPECTED_TOOLS = {
     "annotate_germline_mutations_byGenomicChange", "annotate_germline_mutations_byHGVSg",
     "annotate_germline_mutations_byHGVSc", "info", "levels", "levels_sensitive", "levels_resistance",
     "levels_prognostic", "levels_diagnostic", "utils_cancerGeneList", "utils_allCuratedGenes",
+    "get_guide",
 }
 REQUIRED_ARGS = {
     "annotate_mutations_byGenomicChange": {"genomicLocation"},
@@ -27,6 +28,7 @@ REQUIRED_ARGS = {
     "annotate_germline_mutations_byGenomicChange": {"genomicLocation"},
     "annotate_germline_mutations_byHGVSg": {"hgvsg"},
     "annotate_germline_mutations_byHGVSc": {"hgvsc"},
+    "get_guide": {"name"},
 }
 EXPECTED_RESOURCES = {
     "oncokb://info": "application/json",
@@ -55,7 +57,8 @@ def test_initialize_negotiates_2025_11_25(sdk, record):
     assert caps.tools is not None and caps.tools.listChanged is False
     assert caps.resources is not None and caps.resources.subscribe is False
     assert caps.prompts is not None
-    assert "oncokb://guides/overview" in (init.instructions or "")
+    assert "get_guide" in (init.instructions or "")
+    assert "oncokb://guides/overview" in init.instructions
     assert "https://www.oncokb.org/terms" in init.instructions
 
 
@@ -128,6 +131,30 @@ def test_guide_overview_mentions_tools(sdk, tools, record):
     assert len(mentioned) >= 5
 
 
+GUIDE_NAMES = sorted(uri.removeprefix("oncokb://guides/") for uri in EXPECTED_RESOURCES if uri.startswith("oncokb://guides/"))
+
+
+def test_get_guide_offers_exactly_the_guide_resources(tools, record):
+    assert sorted(tools["get_guide"].inputSchema["properties"]["name"]["enum"]) == GUIDE_NAMES
+
+
+@pytest.mark.parametrize("name", GUIDE_NAMES)
+def test_get_guide_returns_the_resource_text(sdk, record, name):
+    result = sdk.call_tool("get_guide", {"name": name})
+    assert result.isError is False
+    # Text only: a client that shows the model structuredContent instead of text would hide the guide.
+    assert result.structuredContent is None
+    assert len(result.content) == 1 and result.content[0].type == "text"
+    resource = sdk.run("resources/read", lambda s: s.read_resource(AnyUrl(f"oncokb://guides/{name}")))
+    assert result.content[0].text == resource.contents[0].text
+
+
+def test_get_guide_unknown_name_is_tool_error(sdk, record):
+    result = sdk.call_tool("get_guide", {"name": "nope"})
+    assert result.isError is True
+    assert "Unknown guide 'nope'" in result.content[0].text and "overview" in result.content[0].text
+
+
 def test_unknown_resource_is_jsonrpc_error(sdk, record):
     with pytest.raises(McpError) as err:
         sdk.run("resources/read", lambda s: s.read_resource(AnyUrl("oncokb://nope")))
@@ -180,6 +207,47 @@ def test_bad_tool_argument_is_tool_error(sdk, record):
 def test_missing_required_argument_is_tool_error(sdk, record):
     result = sdk.call_tool("annotate_mutations_byGenomicChange", {})
     assert result.isError is True
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("annotate_mutations_byProteinChange", {"hugoSymbol": 5, "alteration": "V600E"}),
+    ("annotate_mutations_byProteinChange", {"hugoSymbol": "BRAF", "alteration": "V600E", "tumorType": True}),
+    ("annotate_mutations_byProteinChange", {"hugoSymbol": "BRAF", "alteration": ["V600E"]}),
+    ("annotate_mutations_byProteinChange", {"hugoSymbol": "BRAF", "alteration": "V600E", "detail": {"x": 1}}),
+    ("annotate_copyNumberAlterations", {"hugoSymbol": "BRAF", "copyNameAlterationType": 1}),
+    ("utils_allCuratedGenes", {"hugoSymbol": 673}),
+    ("utils_cancerGeneList", {"version": 4.25}),
+    ("get_guide", {"name": 1}),
+])
+def test_non_string_value_for_a_string_argument_is_tool_error(sdk, record, tool, args):
+    result = sdk.call_tool(tool, args)
+    assert result.isError is True
+    assert "must be a string, not" in result.content[0].text
+
+
+def test_null_means_not_given_and_numbers_still_work(sdk, record):
+    nulls = {"hugoSymbol": None, "tumorType": None, "detail": None, "treatmentLimit": None, "consequence": None}
+    with_nulls = sdk.call_tool("annotate_mutations_byProteinChange", {"entrezGeneId": 673, "alteration": "V600E", **nulls})
+    without = sdk.call_tool("annotate_mutations_byProteinChange", {"entrezGeneId": "673", "alteration": "V600E"})
+    assert with_nulls.isError is False and without.isError is False
+    assert with_nulls.structuredContent == without.structuredContent
+    assert sdk.call_tool("utils_cancerGeneList", {"version": None, "limit": 1}).isError is False
+    missing = sdk.call_tool("annotate_mutations_byHGVSg", {"hgvsg": None})
+    assert missing.isError is True and "Missing required argument 'hgvsg'" in missing.content[0].text
+
+
+def test_compact_text_is_safe_without_structured_content(sdk, record):
+    # What a client that drops structuredContent shows the model.
+    text = sdk.call_tool("annotate_mutations_byProteinChange",
+                         {"hugoSymbol": "ROS1", "alteration": "G2032R", "tumorType": "NSCLC"}).content[0].text
+    assert "3 therapeutic evidence rows (1 sensitivity, 2 resistance)" in text
+    assert "resistance: not a recommended treatment" in text
+    assert "diagnostic and" in text and "prognostic evidence rows" in text
+    assert "structuredContent" in text
+    text = sdk.call_tool("annotate_mutations_byProteinChange",
+                         {"hugoSymbol": "BRAF", "alteration": "V600E", "detail": "full"}).content[0].text
+    assert "30 therapeutic evidence rows, only the first 13 returned" in text
+    assert "no tumor type given" in text and "cut to fit the size limit" in text
 
 
 def test_object_results_use_structured_content(sdk, record):

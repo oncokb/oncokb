@@ -217,3 +217,19 @@ def test_gene_list_version_path_traversal_is_tool_error(mcp_url, record):
             result = r.json()["result"]
             assert result["isError"] is True
             assert result["content"][0]["text"].startswith("Invalid version '")
+
+
+def test_gene_list_unknown_version_is_tool_error(mcp_url, record):
+    # Well-formed but made up. The benchmark stack has no data repository token, so the release list
+    # is unavailable and the version "could not be checked"; with a token it is "Unknown data release".
+    for tool in ("utils_cancerGeneList", "utils_allCuratedGenes"):
+        for version in ("v999.1", "v999.2", "999.3"):
+            r = raw_post(mcp_url, {"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                                   "params": {"name": tool, "arguments": {"version": version}}},
+                         headers={"MCP-Protocol-Version": VERSION}, name="tools/call")
+            assert r.status_code == 200
+            result = r.json()["result"]
+            assert result["isError"] is True
+            text = result["content"][0]["text"]
+            assert version in text
+            assert "could not be checked" in text or text.startswith("Unknown data release")
