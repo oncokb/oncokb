@@ -14,34 +14,61 @@ import java.util.List;
  * <ul>
  *     <li>An object payload goes in {@code structuredContent}; the text content is only a short
  *     summary pointing at it.</li>
- *     <li>Any other payload (a list, a scalar) cannot be {@code structuredContent}, which must be a
- *     JSON object, so it is sent once as serialized JSON text.</li>
+ *     <li>A {@link Markdown} document is the text content, with no {@code structuredContent}:
+ *     clients that show the model only one of the two would otherwise hide the document.</li>
  * </ul>
+ * Some clients pass only the text content to the model. The summary therefore has to be safe on its
+ * own: it names the call, the highest levels and the row counts, says which evidence is resistance,
+ * what is only counted, and what was cut, and tells the model not to guess the rest. These come
+ * first; the free-text variant summary goes last, so shortening the text never drops them.
  */
 final class McpToolResult {
-    // Top-level annotation fields worth surfacing in the one-line summary, in display order.
-    private static final String[][] SUMMARY_FIELDS = {
-        {"oncogenic", "oncogenic"},
-        {"pathogenic", "pathogenic"},
-        {"penetrance", "penetrance"},
-        {"highestSensitiveLevel", "highest sensitive level"},
-        {"highestResistanceLevel", "highest resistance level"},
-        {"highestDiagnosticImplicationLevel", "highest diagnostic level"},
-        {"highestPrognosticImplicationLevel", "highest prognostic level"},
-        {"highestFdaLevel", "highest FDA level"},
-        {"hotspot", "hotspot"},
-        {"dataVersion", "data version"},
-    };
     private static final int MAX_LISTED_FIELDS = 12;
 
     /** Longest text content, in UTF-8 bytes. */
-    static final int MAX_TEXT_BYTES = 800;
+    static final int MAX_TEXT_BYTES = 930;
     /** Bytes of the result cap kept for the text content and the result envelope. */
     static final int TEXT_RESERVE_BYTES = 1024;
     static final String ERROR_INVALID_REQUEST = "invalid_request";
     static final String ERROR_INTERNAL = "internal";
 
+    /** Longest gene, alteration or tumor type repeated in the summary, in UTF-8 bytes. */
+    private static final int MAX_SUBJECT_PART_BYTES = 60;
+
+    /** Less room than this is not worth a piece of the variant summary. */
+    private static final int MIN_SUMMARY_BYTES = 40;
+
+    /** A tool's return value when the result is a document rather than data. */
+    static final class Markdown {
+        final String text;
+        final String uri;
+
+        Markdown(String text, String uri) {
+            this.text = text;
+            this.uri = uri;
+        }
+    }
+
     private McpToolResult() {
+    }
+
+    /**
+     * A document as the text content, unchanged. Only if the whole result would exceed
+     * {@code maxResultBytes} is its end cut, and then it says so.
+     */
+    static ObjectNode markdown(ObjectMapper mapper, Markdown document, int maxResultBytes) throws JsonProcessingException {
+        ObjectNode result = mapper.createObjectNode();
+        ObjectNode content = result.putArray("content").addObject().put("type", "text");
+        content.put("text", document.text);
+        result.put("isError", false);
+        String marker = "\n\n[Cut to fit the result size limit. The full guide is the resource " + document.uri + ".]";
+        int budget = McpText.utf8Length(document.text);
+        int excess;
+        while ((excess = McpResultCap.size(mapper, result) - maxResultBytes) > 0) {
+            budget = Math.max(McpText.utf8Length(marker), budget - excess);
+            content.put("text", McpText.truncateUtf8(document.text, budget, marker));
+        }
+        return result;
     }
 
     /**
@@ -98,91 +125,198 @@ final class McpToolResult {
     }
 
     /**
-     * A one-paragraph, human-readable summary of an object payload. It never repeats the payload;
-     * the full data is in structuredContent.
+     * A one-paragraph, human-readable summary of an object payload, at most {@link #MAX_TEXT_BYTES}.
+     * It never repeats the payload; the full data is in structuredContent.
      */
     static String summarize(JsonNode payload) {
-        StringBuilder text = new StringBuilder();
-        JsonNode query = payload.path("query");
-        if (query.isObject()) {
-            String subject = join(textOf(query, "hugoSymbol"), textOf(query, "alteration"));
-            if (!subject.isEmpty()) {
-                text.append(subject);
-                String tumorType = textOf(query, "tumorType");
-                if (!tumorType.isEmpty()) {
-                    text.append(" in ").append(tumorType);
-                }
-                text.append(": ");
-            }
-            List<String> facts = new ArrayList<>();
-            for (String[] field : SUMMARY_FIELDS) {
-                String value = textOf(payload, field[0]);
-                if (!value.isEmpty()) {
-                    facts.add(field[1] + " " + value);
-                }
-            }
-            JsonNode mutationEffect = payload.path("mutationEffect");
-            String knownEffect = mutationEffect.isTextual() ? mutationEffect.asText().trim() : textOf(mutationEffect, "knownEffect");
-            if (!knownEffect.isEmpty()) {
-                facts.add("mutation effect " + knownEffect);
-            }
-            JsonNode treatments = payload.path("treatments");
-            JsonNode treatmentsTotal = payload.path("treatmentsTotal");
-            if (treatmentsTotal.isInt()) {
-                int total = treatmentsTotal.asInt();
-                String fact = total + " therapeutic evidence row" + (total == 1 ? "" : "s")
-                    + " (" + payload.path("sensitiveTreatmentsTotal").asInt() + " sensitivity, "
-                    + payload.path("resistanceTreatmentsTotal").asInt() + " resistance)";
-                if (payload.path("treatmentsTruncated").asBoolean(false)) {
-                    fact += ", " + payload.path("treatmentsReturned").asInt() + " returned, highest level first (each row is labelled sensitivity or resistance; raise treatmentLimit or use detail=full for more)";
-                }
-                facts.add(fact);
-            } else if (treatments.isArray()) {
-                facts.add(treatments.size() + " therapeutic evidence row" + (treatments.size() == 1 ? "" : "s"));
-            }
-            text.append(facts.isEmpty() ? "annotation returned" : String.join("; ", facts)).append(". ");
-            String summary = textOf(payload, "variantSummary");
-            if (!summary.isEmpty()) {
-                text.append(summary).append(' ');
-            }
-        } else if (payload.path("genes").isArray() && payload.path("total").isInt()) {
-            int offset = payload.path("offset").asInt();
-            int returned = payload.path("returned").asInt();
-            text.append("Returned ").append(returned).append(" of ").append(payload.path("total").asInt()).append(" matching genes");
-            if (returned > 0) {
-                text.append(" (").append(offset + 1).append('-').append(offset + returned).append(')');
-            }
-            if (payload.has("nextOffset")) {
-                text.append("; more pages exist, call again with offset ").append(payload.path("nextOffset").asInt());
-                if (payload.has("suggestedLimit")) {
-                    text.append(" and limit ").append(payload.path("suggestedLimit").asInt());
-                }
-                text.append(". ");
-            } else if (payload.path("hasMore").asBoolean(false)) {
-                text.append("; more genes match but none fit the size limit at this offset, see recovery. ");
-            } else {
-                text.append("; no more pages. ");
-            }
+        JsonNode truncation = payload.path(McpResultCap.FIELD);
+        boolean cut = truncation.path("truncated").asBoolean(false);
+        // The cap's last resort keeps only the truncation note and the provenance.
+        boolean omitted = cut && payload.size() == (payload.has(McpProvenance.FIELD) ? 2 : 1);
+
+        StringBuilder tail = new StringBuilder();
+        if (omitted) {
+            tail.append("The result exceeded the size limit and was omitted; narrow the query. ");
         } else {
-            List<String> names = new ArrayList<>();
-            Iterator<String> fields = payload.fieldNames();
-            while (fields.hasNext() && names.size() < MAX_LISTED_FIELDS) {
-                names.add(fields.next());
+            if (cut) {
+                tail.append("The result was cut to fit the size limit; see the truncation object. ");
             }
-            text.append("Returned ").append(payload.size()).append(" field").append(payload.size() == 1 ? "" : "s");
-            if (!names.isEmpty()) {
-                text.append(": ").append(String.join(", ", names));
-                if (payload.size() > names.size()) {
-                    text.append(", ...");
+            tail.append("The complete result is in structuredContent; if you cannot see it, say so and do not guess drugs, genes or other details. ");
+        }
+        tail.append(McpProvenance.DISCLAIMER);
+
+        if (!omitted && payload.path("query").isObject()) {
+            String head = annotationSubject(payload.get("query"));
+            String facts = joinWithin(annotationFacts(payload), MAX_TEXT_BYTES - McpText.utf8Length(head) - McpText.utf8Length(tail.toString()) - 2);
+            String text = head + (facts.isEmpty() ? "annotation returned" : facts) + ". " + tail;
+            String summary = textOf(payload, "variantSummary");
+            // Shortened on its own, so it never takes space from what comes before it.
+            int room = MAX_TEXT_BYTES - McpText.utf8Length(text) - 1;
+            return summary.isEmpty() || room < MIN_SUMMARY_BYTES ? text : text + " " + McpText.truncateUtf8(summary, room, McpText.ELLIPSIS);
+        }
+        StringBuilder text = new StringBuilder();
+        if (!omitted) {
+            if (payload.path("genes").isArray() && payload.path("total").isInt()) {
+                text.append(genePage(payload));
+            } else {
+                text.append(fieldNames(payload));
+            }
+        }
+        String dataVersion = textOf(payload.path(McpProvenance.FIELD), "dataVersion");
+        if (!dataVersion.isEmpty()) {
+            text.append("OncoKB data version ").append(dataVersion).append(". ");
+        }
+        return text.append(tail).toString();
+    }
+
+    private static String annotationSubject(JsonNode query) {
+        String subject = join(shortText(query, "hugoSymbol"), shortText(query, "alteration"));
+        if (subject.isEmpty()) {
+            return "";
+        }
+        String tumorType = shortText(query, "tumorType");
+        return subject + (tumorType.isEmpty() ? "" : " in " + tumorType) + ": ";
+    }
+
+    /** What the text says about an annotation, most important first. */
+    private static List<String> annotationFacts(JsonNode payload) {
+        List<String> facts = new ArrayList<>();
+        addFact(facts, payload, "oncogenic", "oncogenic", "");
+        addFact(facts, payload, "pathogenic", "pathogenic", " (germline)");
+        addFact(facts, payload, "highestSensitiveLevel", "highest sensitive level", "");
+        addFact(facts, payload, "highestResistanceLevel", "highest resistance level", " (resistance: not a recommended treatment)");
+        if (textOf(payload.path("query"), "tumorType").isEmpty()) {
+            facts.add("no tumor type given, so evidence is from any tumor type");
+        }
+        if (payload.path("vus").asBoolean(false) || payload.path("VUS").asBoolean(false)) {
+            facts.add("listed as a VUS, which does not mean benign");
+        }
+        if (payload.path("geneExist").isBoolean() && !payload.path("geneExist").asBoolean()) {
+            facts.add("gene not found in OncoKB");
+        } else if (payload.path("variantExist").isBoolean() && !payload.path("variantExist").asBoolean()) {
+            facts.add("no OncoKB entry for this exact variant");
+        }
+        addTreatments(facts, payload);
+        addDiagnosticAndPrognostic(facts, payload);
+        addFact(facts, payload, "highestDiagnosticImplicationLevel", "highest diagnostic level", "");
+        addFact(facts, payload, "highestPrognosticImplicationLevel", "highest prognostic level", "");
+        addFact(facts, payload, "dataVersion", "data version", "");
+        JsonNode mutationEffect = payload.path("mutationEffect");
+        String knownEffect = mutationEffect.isTextual() ? mutationEffect.asText().trim() : textOf(mutationEffect, "knownEffect");
+        if (!knownEffect.isEmpty()) {
+            facts.add("mutation effect " + knownEffect);
+        }
+        addFact(facts, payload, "penetrance", "penetrance", "");
+        addFact(facts, payload, "highestFdaLevel", "highest FDA level", "");
+        addFact(facts, payload, "hotspot", "hotspot", "");
+        return facts;
+    }
+
+    private static void addTreatments(List<String> facts, JsonNode payload) {
+        JsonNode treatments = payload.path("treatments");
+        if (payload.path("treatmentsTotal").isInt()) {
+            String fact = rows(payload.get("treatmentsTotal").asInt(), "therapeutic")
+                + " (" + payload.path("sensitiveTreatmentsTotal").asInt() + " sensitivity, "
+                + payload.path("resistanceTreatmentsTotal").asInt() + " resistance)";
+            if (payload.path("treatmentsTruncated").asBoolean(false)) {
+                fact += ", " + payload.path("treatmentsReturned").asInt() + " returned, highest level first (for more raise treatmentLimit)";
+            }
+            facts.add(fact);
+        } else if (treatments.isArray()) {
+            // detail=full: the REST rows, which carry a level but no sensitivity/resistance label.
+            int resistance = 0;
+            for (JsonNode treatment : treatments) {
+                if (McpCompaction.EVIDENCE_RESISTANCE.equals(McpCompaction.evidenceDirection(textOf(treatment, "level")))) {
+                    resistance++;
                 }
+            }
+            int total = originalCount(payload, "treatments");
+            facts.add(rows(total, "therapeutic") + (treatments.size() < total ? ", only the first " + treatments.size() + " returned" : "")
+                + (resistance > 0 ? ", " + resistance + " of them resistance (LEVEL_R1, LEVEL_R2)" : ""));
+        }
+    }
+
+    private static void addDiagnosticAndPrognostic(List<String> facts, JsonNode payload) {
+        if (payload.path("diagnosticImplicationsTotal").isInt() && payload.path("prognosticImplicationsTotal").isInt()) {
+            int diagnostic = payload.get("diagnosticImplicationsTotal").asInt();
+            int prognostic = payload.get("prognosticImplicationsTotal").asInt();
+            facts.add(diagnostic + " diagnostic and " + prognostic + " prognostic evidence rows"
+                + (diagnostic + prognostic > 0 ? " (counts only, use detail=full for the rows)" : ""));
+        } else if (payload.path("diagnosticImplications").isArray() && payload.path("prognosticImplications").isArray()) {
+            facts.add(originalCount(payload, "diagnosticImplications") + " diagnostic and "
+                + originalCount(payload, "prognosticImplications") + " prognostic evidence rows");
+        }
+    }
+
+    /** The size of a top-level array before the result cap cut it. */
+    private static int originalCount(JsonNode payload, String field) {
+        return payload.path(McpResultCap.FIELD).path("cuts").path("/" + field).path("originalCount").asInt(payload.path(field).size());
+    }
+
+    private static String rows(int count, String kind) {
+        return count + " " + kind + " evidence row" + (count == 1 ? "" : "s");
+    }
+
+    private static void addFact(List<String> facts, JsonNode payload, String field, String label, String note) {
+        String value = textOf(payload, field);
+        if (!value.isEmpty()) {
+            facts.add(label + " " + value + note);
+        }
+    }
+
+    /** Joins the facts that fit in {@code maxBytes}, in order; a fact is left out whole. */
+    private static String joinWithin(List<String> facts, int maxBytes) {
+        StringBuilder joined = new StringBuilder();
+        for (String fact : facts) {
+            String next = (joined.length() == 0 ? "" : "; ") + fact;
+            if (McpText.utf8Length(joined.toString()) + McpText.utf8Length(next) <= maxBytes) {
+                joined.append(next);
+            }
+        }
+        return joined.toString();
+    }
+
+    private static String genePage(JsonNode payload) {
+        StringBuilder text = new StringBuilder();
+        int offset = payload.path("offset").asInt();
+        int returned = payload.path("returned").asInt();
+        text.append("Returned ").append(returned).append(" of ").append(payload.path("total").asInt()).append(" matching genes");
+        if (returned > 0) {
+            text.append(" (").append(offset + 1).append('-').append(offset + returned).append(')');
+        }
+        if (payload.has("nextOffset")) {
+            text.append("; more pages exist, call again with offset ").append(payload.path("nextOffset").asInt());
+            if (payload.has("suggestedLimit")) {
+                text.append(" and limit ").append(payload.path("suggestedLimit").asInt());
             }
             text.append(". ");
+        } else if (payload.path("hasMore").asBoolean(false)) {
+            text.append("; more genes match but none fit the size limit at this offset, see recovery. ");
+        } else {
+            text.append("; no more pages. ");
         }
-        if (payload.path(McpResultCap.FIELD).path("truncated").asBoolean(false)) {
-            text.append("The result was cut to fit the size limit; see the truncation object. ");
-        }
-        text.append("The complete result is in structuredContent. ").append(McpProvenance.DISCLAIMER);
         return text.toString();
+    }
+
+    private static String fieldNames(JsonNode payload) {
+        StringBuilder text = new StringBuilder();
+        List<String> names = new ArrayList<>();
+        Iterator<String> fields = payload.fieldNames();
+        while (fields.hasNext() && names.size() < MAX_LISTED_FIELDS) {
+            names.add(fields.next());
+        }
+        text.append("Returned ").append(payload.size()).append(" field").append(payload.size() == 1 ? "" : "s");
+        if (!names.isEmpty()) {
+            text.append(": ").append(String.join(", ", names));
+            if (payload.size() > names.size()) {
+                text.append(", ...");
+            }
+        }
+        return text.append(". ").toString();
+    }
+
+    private static String shortText(JsonNode node, String field) {
+        return McpText.truncateUtf8(textOf(node, field), MAX_SUBJECT_PART_BYTES, McpText.ELLIPSIS);
     }
 
     private static String textOf(JsonNode node, String field) {

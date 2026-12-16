@@ -364,7 +364,10 @@ public class McpController {
         ObjectNode result;
         try {
             McpArguments arguments = new McpArguments(argumentsNode, McpSchema.propertyNames(tool.inputSchema));
-            result = McpToolResult.success(mapper, shapeResult(tool.handler.call(arguments)), maxResultBytes);
+            Object value = tool.handler.call(arguments);
+            result = value instanceof McpToolResult.Markdown
+                ? McpToolResult.markdown(mapper, (McpToolResult.Markdown) value, maxResultBytes)
+                : McpToolResult.success(mapper, shapeResult(value), maxResultBytes);
             LOG.info("MCP tools/call {} succeeded in {} ms", tool.name, System.currentTimeMillis() - start);
         } catch (McpToolException | ApiHttpErrorException e) {
             // Bad arguments, or a 4xx-style validation error from the shared REST service code. MCP

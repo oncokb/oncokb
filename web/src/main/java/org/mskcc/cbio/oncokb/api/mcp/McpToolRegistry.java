@@ -41,7 +41,8 @@ import java.util.regex.Pattern;
  * (plain-text .txt variants excluded), and each tool calls the same service the REST controller
  * uses, so results match REST. The MCP layer then shapes the REST body (see {@link McpCompaction}):
  * annotations are compact unless {@code detail=full} is passed, and gene lists are filtered and
- * paged. REST responses are not changed.
+ * paged. REST responses are not changed. {@code get_guide} is the one tool with no REST endpoint: it
+ * serves the guide resources.
  * <p>
  * When a {@code @PublicApi} endpoint is added or changed, update the matching tool here.
  */
@@ -71,9 +72,10 @@ public class McpToolRegistry {
     static final String LINKS_FIELD = McpProvenance.LINKS_FIELD;
     private static final String LINKS_NOTE = " By default the result is a compact summary: the resolved query, oncogenic/pathogenic call, mutation effect, hotspot and VUS flags, highest sensitive/resistance/diagnostic/prognostic/FDA levels, short summaries, and the highest-level therapeutic evidence rows (treatmentLimit, default "
         + McpCompaction.DEFAULT_TREATMENT_LIMIT + "). The rows mix sensitivity and resistance evidence, ordered by level (LEVEL_R1 and LEVEL_1 first, LEVEL_R2 last); each row's evidence field says sensitivity or resistance, so a resistance row is not a recommended treatment. "
+        + "Diagnostic and prognostic evidence is NOT listed in the compact result: it has only the counts diagnosticImplicationsTotal and prognosticImplicationsTotal and the highest level of each; pass detail=\"full\" to get those rows. "
         + "Counts: treatmentsTotal, treatmentsReturned, treatmentsTruncated, sensitiveTreatmentsTotal, resistanceTreatmentsTotal. Pass detail=\"full\" for the complete OncoKB annotation (still subject to the result size cap; a cut result has a truncation object). "
         + "The provenance object has the data version, " + LINKS_FIELD + " links to the oncokb.org gene, alteration, and cancer type pages (share them with the user so they can read the full curation), the citation, and the research-use disclaimer.";
-    private static final String DETAIL = "compact (default): summary with the highest-level therapeutic evidence rows. full: the complete OncoKB annotation, as the REST API returns it.";
+    private static final String DETAIL = "compact (default): summary with the highest-level therapeutic evidence rows, and only counts and highest levels for diagnostic and prognostic evidence. full: the complete OncoKB annotation, as the REST API returns it.";
     private static final String TREATMENT_LIMIT = "With detail=compact, the maximum number of therapeutic evidence rows (sensitivity and resistance, each labelled) to return, highest level first (LEVEL_R1/LEVEL_1 down to LEVEL_R2). Default "
         + McpCompaction.DEFAULT_TREATMENT_LIMIT + ".";
     private static final String PAGE_LIMIT = "Maximum number of genes to return. Default " + McpCompaction.DEFAULT_PAGE_LIMIT + ", maximum " + McpCompaction.MAX_PAGE_LIMIT + ".";
@@ -272,6 +274,17 @@ public class McpToolRegistry {
                 args.string("referenceGenome", DEFAULT_REFERENCE_GENOME),
                 args.string("tumorType"),
                 args.enumList("inheritanceMechanisms", InheritanceMechanism.class))));
+
+        // The guide resources, for clients that do not let the model read resources.
+        add(registered, "get_guide", "Read an OncoKB guide (Markdown). Read \"overview\" before using the other tools. Guides: "
+                + McpResourceRegistry.guideDescriptions() + " The same text is available as the resources " + McpResourceRegistry.GUIDE_URI + "<name>.",
+            McpSchema.object()
+                .stringEnum("name", "The guide to read.", McpResourceRegistry.guideNames())
+                .required("name"),
+            args -> {
+                McpResourceRegistry.Guide guide = McpResourceRegistry.findGuide(args.requiredString("name"));
+                return new McpToolResult.Markdown(guide.read(), guide.uri);
+            });
 
         // GET /info
         add(registered, "info", "Get OncoKB information: data version, app version, OncoTree version, and levels.",

@@ -2,8 +2,8 @@
 
 OncoKB is a precision oncology knowledge base. The MCP endpoint exposes the same read-only
 annotation and reference data as the public REST API. Call `tools/list` to see the current tools
-and their arguments, then call a tool by name. Prefer the guides at `oncokb://guides/index`
-when a client supports `resources/read`.
+and their arguments, then call a tool by name. Where a guide is named below by its
+`oncokb://guides/<name>` URI, read it with `resources/read` or call `get_guide` with that name.
 
 ## Which tool for which question
 
@@ -19,6 +19,7 @@ when a client supports `resources/read`.
 | What does a level mean? | `levels`, `levels_sensitive`, `levels_resistance`, `levels_diagnostic`, `levels_prognostic`, or read `oncokb://guides/evidence-levels` |
 | Which data, app or OncoTree version is in use? | `info`, or read `oncokb://info` |
 | Is this gene curated by OncoKB? | `utils_allCuratedGenes`, `utils_cancerGeneList` |
+| Where are the guides? | `get_guide`, or read `oncokb://guides/index` |
 
 Somatic and germline annotation are different services with different curation. Use the
 `annotate_germline_*` tools for inherited variants; the somatic `annotate_mutations_*` tools do

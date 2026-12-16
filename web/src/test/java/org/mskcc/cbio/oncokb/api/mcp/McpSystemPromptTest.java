@@ -38,9 +38,13 @@ public class McpSystemPromptTest {
         + "Do not redistribute OncoKB content. Governing terms: https://www.oncokb.org/terms; "
         + "licensing FAQ: https://faq.oncokb.org/licensing.";
 
-    /** The prompt texts exactly as McpPromptRegistry built them in Java before they moved to files. */
-    private static final String FORMER_GUIDES = "Read the OncoKB guides with resources/read: "
-        + "oncokb://guides/overview (tool selection), oncokb://guides/evidence-levels, "
+    /**
+     * The prompt texts in full. Apart from the first line, which now leads with get_guide, they are
+     * exactly what McpPromptRegistry built in Java before they moved to files.
+     */
+    private static final String FORMER_GUIDES = "Read the OncoKB guides with the get_guide tool: "
+        + "overview (tool selection), evidence-levels, tumor-types and pitfalls. With resources/read they are "
+        + "oncokb://guides/overview, oncokb://guides/evidence-levels, "
         + "oncokb://guides/tumor-types and oncokb://guides/pitfalls.";
     private static final String FORMER_OVERVIEW = FORMER_GUIDES + "\nCall tools/list for the current tools, then use only tools whose purpose "
         + "matches the question. Answer only from OncoKB results, name the data version, "
@@ -73,6 +77,28 @@ public class McpSystemPromptTest {
         assertTrue(instructions.contains("`oncokb://guides/overview`"));
         assertTrue(instructions.contains("`detail=full`"));
         assertTrue(instructions.contains("`truncation`"));
+    }
+
+    /** The rules that must hold even when the model reads no guide. */
+    @Test
+    public void systemPromptCarriesTheSafetyRulesAndEveryGuide() {
+        String prompt = McpMarkdown.require(McpMarkdown.SYSTEM_PROMPT, "system prompt");
+        for (String rule : new String[]{
+            "pathogenicity classification, which is not the same as somatic oncogenicity",
+            "Pass a tumor type",
+            "`vus: true` means OncoKB lists the variant as a variant of unknown significance",
+            "`variantExist: false` means OncoKB has no entry for that exact variant",
+            "Neither means benign",
+            "a resistance row is not a recommended treatment",
+            "Do not give clinical advice",
+            "say that the result was cut"}) {
+            assertEquals(rule, prompt.indexOf(rule), prompt.lastIndexOf(rule));
+            assertTrue(rule, prompt.contains(rule));
+        }
+        assertTrue("get_guide comes before the resource URIs", prompt.indexOf("`get_guide`") < prompt.indexOf("oncokb://"));
+        for (McpResourceRegistry.Guide guide : McpResourceRegistry.GUIDES) {
+            assertTrue(guide.name, prompt.contains("| `" + guide.name + "` | `" + guide.uri + "` |"));
+        }
     }
 
     @Test

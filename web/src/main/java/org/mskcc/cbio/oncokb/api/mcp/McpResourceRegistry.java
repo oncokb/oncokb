@@ -11,8 +11,10 @@ import org.springframework.stereotype.Component;
 import javax.annotation.PostConstruct;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.mskcc.cbio.oncokb.api.mcp.McpToolRegistry.body;
 import static org.mskcc.cbio.oncokb.api.mcp.McpToolRegistry.levelDescriptions;
@@ -26,7 +28,40 @@ import static org.mskcc.cbio.oncokb.api.mcp.McpToolRegistry.levelDescriptions;
 public class McpResourceRegistry {
     static final String MIME_TYPE = "application/json";
     static final String MARKDOWN_MIME_TYPE = "text/markdown";
+    static final String GUIDE_URI = "oncokb://guides/";
     private static final String GUIDE_PATH = "mcp/guides/";
+
+    /** A Markdown guide, served as a resource and by the {@code get_guide} tool. */
+    static final class Guide {
+        final String name;
+        final String uri;
+        final String title;
+        final String description;
+
+        Guide(String name, String title, String description) {
+            this.name = name;
+            this.uri = GUIDE_URI + name;
+            this.title = title;
+            this.description = description;
+        }
+
+        /** The guide's text. The resource and the tool both use this, so they cannot differ. */
+        String read() throws IOException {
+            return McpMarkdown.read(GUIDE_PATH + name + ".md");
+        }
+    }
+
+    static final List<Guide> GUIDES = Collections.unmodifiableList(Arrays.asList(
+        new Guide("index", "MCP guides index",
+            "Index of the OncoKB MCP guides and their resource URIs."),
+        new Guide("overview", "Using the OncoKB tools",
+            "How to choose tools, somatic vs germline annotation, copy number and structural variants, and why tumor type matters."),
+        new Guide("evidence-levels", "OncoKB evidence levels",
+            "OncoKB's own definitions of therapeutic, diagnostic, prognostic and FDA levels of evidence."),
+        new Guide("tumor-types", "Tumor types and OncoTree",
+            "OncoTree codes, names and main types, and what an annotation without a tumor type can and cannot answer."),
+        new Guide("pitfalls", "Common pitfalls",
+            "Gene aliases, alteration notation, VUS vs unknown, data version, and research-use and licensing limits.")));
 
     /**
      * Produces the resource's content, serialized to JSON by the caller.
@@ -92,26 +127,31 @@ public class McpResourceRegistry {
         registered.add(new Resource("oncokb://cancer-gene-list", "OncoKB cancer gene list",
             "The OncoKB cancer gene list for the latest data version.",
             () -> body(cancerGeneService.getCancerGeneList(null))));
-        registered.add(guide("index", "MCP guides index",
-            "Index of the OncoKB MCP guides and their resource URIs."));
-        registered.add(guide("overview", "Using the OncoKB tools",
-            "How to choose tools, somatic vs germline annotation, copy number and structural variants, and why tumor type matters."));
-        registered.add(guide("evidence-levels", "OncoKB evidence levels",
-            "OncoKB's own definitions of therapeutic, diagnostic, prognostic and FDA levels of evidence."));
-        registered.add(guide("tumor-types", "Tumor types and OncoTree",
-            "OncoTree codes, names and main types, and what an annotation without a tumor type can and cannot answer."));
-        registered.add(guide("pitfalls", "Common pitfalls",
-            "Gene aliases, alteration notation, VUS vs unknown, data version, and research-use and licensing limits."));
+        for (Guide guide : GUIDES) {
+            registered.add(new Resource(guide.uri, guide.title, guide.description, MARKDOWN_MIME_TYPE, guide::read));
+        }
         resources = Collections.unmodifiableList(registered);
     }
 
-    private static Resource guide(String file, String name, String description) {
-        return new Resource("oncokb://guides/" + file, name, description, MARKDOWN_MIME_TYPE,
-            () -> readGuide(file + ".md"));
+    static String[] guideNames() {
+        return GUIDES.stream().map(guide -> guide.name).toArray(String[]::new);
     }
 
-    static String readGuide(String fileName) throws IOException {
-        return McpMarkdown.read(GUIDE_PATH + fileName);
+    /** Each guide's name and description, for the tool description. */
+    static String guideDescriptions() {
+        return GUIDES.stream().map(guide -> guide.name + ": " + guide.description).collect(Collectors.joining(" "));
+    }
+
+    /**
+     * @throws McpToolException naming the valid guides, if there is no guide of exactly this name
+     */
+    static Guide findGuide(String name) throws McpToolException {
+        for (Guide guide : GUIDES) {
+            if (guide.name.equals(name)) {
+                return guide;
+            }
+        }
+        throw new McpToolException("Unknown guide '" + McpText.echo(name) + "'. Available guides: " + String.join(", ", guideNames()) + ".");
     }
 
     List<Resource> getResources() {

@@ -23,7 +23,8 @@ import java.util.Set;
  *     {@code *}, other wildcards and malformed entries are rejected at startup. Requests without
  *     an {@code Origin} header (server-to-server MCP clients, the gateway) are always allowed;
  *     requests with any other {@code Origin}, or repeated or comma-joined values, get 403.
- *     Default: none.</li>
+ *     Default: none. Has no effect behind the oncokb-public gateway today, which does not forward
+ *     {@code Origin}, and a browser preflight cannot carry the gateway token.</li>
  *     <li>{@value #MAX_REQUEST_BYTES}: largest accepted request body. Default
  *     {@value #DEFAULT_MAX_REQUEST_BYTES}.</li>
  *     <li>{@value #MAX_RESULT_BYTES}: largest serialized tool result, error results included.

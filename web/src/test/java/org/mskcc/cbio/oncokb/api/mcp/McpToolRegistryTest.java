@@ -97,6 +97,8 @@ public class McpToolRegistryTest {
                 assertTrue(name, description.contains("compact summary"));
                 assertTrue(name, description.contains("detail=\"full\""));
                 assertTrue(name, description.contains("provenance"));
+                assertTrue(name, description.contains("Diagnostic and prognostic evidence is NOT listed in the compact result"));
+                assertTrue(name, description.contains("pass detail=\"full\" to get those rows"));
             }
         }
         assertEquals(ANNOTATION_TOOLS.length, annotationTools);
@@ -322,6 +324,44 @@ public class McpToolRegistryTest {
         for (String bad : Arrays.asList("true", "67.5", "[673]", "\"BRAF\"")) {
             assertTrue(bad, call("annotate_mutations_byProteinChange", "{\"entrezGeneId\":" + bad + "}").get("isError").asBoolean());
         }
+    }
+
+    @Test
+    public void getGuideReturnsTheSameTextAsTheResource() throws Exception {
+        JsonNode tool = null;
+        for (JsonNode listed : rpc("tools/list", null).at("/result/tools")) {
+            if (listed.get("name").asText().equals("get_guide")) {
+                tool = listed;
+            }
+        }
+        assertTrue(tool.at("/annotations/readOnlyHint").asBoolean());
+        assertEquals("[\"name\"]", tool.at("/inputSchema/required").toString());
+        List<String> names = new ArrayList<>();
+        for (JsonNode name : tool.at("/inputSchema/properties/name/enum")) {
+            names.add(name.asText());
+            JsonNode result = call("get_guide", "{\"name\":\"" + name.asText() + "\"}");
+            assertFalse(result.get("isError").asBoolean());
+            assertEquals(1, result.get("content").size());
+            assertEquals("text", result.at("/content/0/type").asText());
+            assertFalse("a client that prefers structuredContent would hide the text", result.has("structuredContent"));
+            assertEquals(rpc("resources/read", "{\"uri\":\"oncokb://guides/" + name.asText() + "\"}").at("/result/contents/0/text").asText(),
+                result.at("/content/0/text").asText());
+        }
+        List<String> resources = new ArrayList<>();
+        for (JsonNode resource : rpc("resources/list", null).at("/result/resources")) {
+            if (resource.get("uri").asText().startsWith("oncokb://guides/")) {
+                resources.add(resource.get("uri").asText().substring("oncokb://guides/".length()));
+            }
+        }
+        assertEquals("every guide resource, and nothing else", resources, names);
+
+        for (String name : Arrays.asList("nope", "", "Overview", "../system-prompt", "overview.md")) {
+            JsonNode result = call("get_guide", "{\"name\":\"" + name + "\"}");
+            assertTrue(name, result.get("isError").asBoolean());
+            assertEquals("Unknown guide '" + name + "'. Available guides: index, overview, evidence-levels, tumor-types, pitfalls.",
+                result.at("/content/0/text").asText());
+        }
+        assertEquals("Missing required argument 'name'.", call("get_guide", "{}").at("/content/0/text").asText());
     }
 
     /** The tool's required arguments with valid values, and {@code name} set to a JSON literal. */

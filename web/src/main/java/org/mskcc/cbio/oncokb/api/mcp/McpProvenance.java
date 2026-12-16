@@ -7,7 +7,7 @@ import org.apache.commons.lang3.StringUtils;
 import java.util.Map;
 
 /**
- * The {@value #FIELD} object every successful tool result carries: the OncoKB data version the
+ * The {@value #FIELD} object every data result carries (guides have none): the OncoKB data version the
  * answer came from, oncokb.org links where they apply, how to cite OncoKB, and the research-use
  * disclaimer.
  */
