@@ -37,6 +37,23 @@ cases:
     tool: annotate_mutations_byProteinChange
     args: {entrezGeneId: 673, alteration: V600K, referenceGenome: GRCh38, detail: full}
     rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {entrezGeneId: 673, alteration: V600K, referenceGenome: GRCh38}}
+  - id: parity.protein.braf-a600e-reference-mismatch
+    family: protein
+    note: >-
+      The reference residue at 600 is V. Core reports that in errors only when its protein sequence
+      cache is loaded from the transcript service, which the benchmark stack has no token for, so
+      here both sides are expected to have an empty errors list. The case checks that MCP (full and
+      compact) always says what REST says. See gold.boundary.ambiguous-fusion-name for an error the
+      demo stack does produce.
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: A600E, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {hugoSymbol: BRAF, alteration: A600E}}
+  - id: parity.protein.ambiguous-fusion-name
+    family: protein
+    note: Returns a validation error without the transcript service, so errors parity is checked on a real one.
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: AAA-BBB-CCC Fusion, detail: full}
+    rest: {path: /api/v1/annotate/mutations/byProteinChange, params: {hugoSymbol: BRAF, alteration: AAA-BBB-CCC Fusion}}
   - id: parity.protein.braf-v600w-uncurated-hotspot
     family: protein
     tool: annotate_mutations_byProteinChange

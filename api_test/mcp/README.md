@@ -111,7 +111,10 @@ so a cap cut shows up as such. Parity takes exactly those MCP-only fields off (`
 - The compact check mirrors core's compaction rules. Text values are trimmed with Java's
   `String.trim()`, and a field empty in REST must be absent from the compact answer.
   `genomicIndicators` lists the trimmed names when REST's array is non-empty (an empty list if
-  every name is blank) and is absent otherwise. For `treatmentLimit` covering every treatment and
+  every name is blank) and is absent otherwise. A non-empty REST `errors` list must be in the compact
+  answer unchanged; an empty one is left out. The demo stack has no transcript service, so it reports
+  no error for BRAF A600E (reference mismatch); an ambiguous fusion name gives a real error instead,
+  and the unit tests cover the mismatch. For `treatmentLimit` covering every treatment and
   an uncut answer, the treatments must be exactly the REST treatments (as a multiset), with
   consistent counts.
 

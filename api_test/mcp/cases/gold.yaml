@@ -530,6 +530,19 @@ cases:
     expect:
       - {type: equals, path: query.hugoSymbol, value: BRAF}
       - {type: equals, path: oncogenic, value: Oncogenic}
+  - id: gold.boundary.ambiguous-fusion-name
+    family: boundary
+    tags: [braf, validation]
+    question: What does OncoKB say about the AAA-BBB-CCC fusion?
+    note: >-
+      An invalid input is reported in errors, not as a missing entry. Two hyphens and no split into
+      two known genes, so core cannot tell the partners apart. Needs no transcript service.
+    tool: annotate_mutations_byProteinChange
+    args: {hugoSymbol: BRAF, alteration: AAA-BBB-CCC Fusion}
+    expect:
+      - {type: length, path: errors, eq: 1}
+      - {type: equals, path: "errors[0].type", value: AMBIGUOUS_FUSION_SEPARATOR}
+      - {type: equals, path: variantExist, value: false}
   - id: gold.boundary.invalid-reference-genome
     family: boundary
     tags: [validation]

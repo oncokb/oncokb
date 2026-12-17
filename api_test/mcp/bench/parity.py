@@ -381,7 +381,7 @@ _COMPACT_SCALARS = ("geneExist", "variantExist", "alleleExist", "vus", "VUS", "h
 _COMPACT_COUNTS = ("treatmentsTotal", "treatmentsReturned", "treatmentsTruncated", "sensitiveTreatmentsTotal",
                    "resistanceTreatmentsTotal", "diagnosticImplicationsTotal", "prognosticImplicationsTotal")
 _COMPACT_KEYS = set(_COMPACT_SCALARS) | set(_COMPACT_COUNTS) | {
-    "detail", "query", "mutationEffect", "genomicIndicators", "treatments", PROVENANCE}
+    "detail", "query", "errors", "mutationEffect", "genomicIndicators", "treatments", PROVENANCE}
 
 
 # Core's compaction (McpCompaction) reads REST values with two helpers, mirrored here exactly:
@@ -496,6 +496,8 @@ def compact_summary_problems(compact: dict[str, Any], rest: dict[str, Any], trea
         problems.append(f"query has unexpected fields {extra_query}")
     for key in _COMPACT_QUERY:
         _check_field(problems, f"query.{key}", query, key, rest_query.get(key))
+    # An invalid variant must stay recognizable: a non-empty REST errors list is kept unchanged.
+    _check_field(problems, "errors", compact, "errors", rest.get("errors") or None)
     effect = rest.get("mutationEffect")
     _check_field(problems, "mutationEffect", compact, "mutationEffect",
                  _java_text(effect.get("knownEffect")) if isinstance(effect, dict) else None)

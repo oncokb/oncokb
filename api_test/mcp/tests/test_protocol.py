@@ -7,7 +7,7 @@ import pytest
 from mcp.shared.exceptions import McpError
 from mcp.types import AnyUrl
 
-from bench.client import raw_post
+from bench.client import raw_post, rest_get
 
 pytestmark = pytest.mark.protocol
 
@@ -248,6 +248,32 @@ def test_compact_text_is_safe_without_structured_content(sdk, record):
                          {"hugoSymbol": "BRAF", "alteration": "V600E", "detail": "full"}).content[0].text
     assert "30 therapeutic evidence rows, only the first 13 returned" in text
     assert "no tumor type given" in text and "cut to fit the size limit" in text
+    assert "Only the returned portion is in structuredContent" in text and "complete result" not in text
+    assert "use detail=compact or pass a tumor type" in text and "treatmentLimit" not in text
+
+
+def test_text_names_treatment_limit_as_the_cause(sdk, record):
+    text = sdk.call_tool("annotate_mutations_byProteinChange",
+                         {"hugoSymbol": "BRAF", "alteration": "V600E"}).content[0].text
+    assert "5 returned, highest level first (limited by treatmentLimit; raise it for more)" in text
+    assert "size limit" not in text and "complete result" not in text
+
+
+@pytest.mark.parametrize("detail", ["compact", "full"])
+@pytest.mark.parametrize("alteration", ["A600E", "AAA-BBB-CCC Fusion", "D211N"])
+def test_text_says_no_entry_only_for_valid_input(sdk, base_url, record, alteration, detail):
+    # Whether A600E has an error depends on the server's transcript service (none in this stack), so
+    # the expectation follows REST. The fusion name always has one, and D211N never does.
+    args = {"hugoSymbol": "BRAF", "alteration": alteration}
+    rest, _ = rest_get(base_url, "/api/v1/annotate/mutations/byProteinChange", args, f"errors.{alteration}")
+    if alteration != "A600E":
+        assert bool(rest["errors"]) == ("Fusion" in alteration)
+    text = sdk.call_tool("annotate_mutations_byProteinChange", {**args, "detail": detail}).content[0].text
+    if rest["errors"]:
+        assert text.startswith("INVALID INPUT: " + rest["errors"][0]["message"])
+        assert "no OncoKB entry" not in text
+    else:
+        assert "INVALID INPUT" not in text and "no OncoKB entry for this exact variant" in text
 
 
 def test_object_results_use_structured_content(sdk, record):

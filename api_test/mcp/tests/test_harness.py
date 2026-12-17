@@ -152,6 +152,13 @@ def test_compact_summary_detects_a_wrong_summary():
     assert compact_summary_problems({**compact, "treatmentsTotal": 3}, rest, 50)
     wrong_drug = {**compact, "treatments": [{**compact["treatments"][0], "drugs": "A + D"}, compact["treatments"][1]]}
     assert compact_summary_problems(wrong_drug, rest, 50)
+    # Validation errors must be kept unchanged, and an empty REST list left out.
+    error = [{"type": "REFERENCE_ALLELE_MISMATCH", "message": "BRAF A600E: ..."}]
+    assert compact_summary_problems(compact, {**rest, "errors": error}, 50), "dropped errors"
+    assert compact_summary_problems({**compact, "errors": error}, {**rest, "errors": []}, 50), "invented errors"
+    assert compact_summary_problems({**compact, "errors": [{"type": "OTHER"}]}, {**rest, "errors": error}, 50)
+    assert compact_summary_problems({**compact, "errors": error}, {**rest, "errors": error}, 50) == []
+    assert compact_summary_problems(compact, {**rest, "errors": []}, 50) == []
     # With a smaller treatmentLimit a prefix is fine, with consistent counts.
     one = {**compact, "treatments": compact["treatments"][:1], "treatmentsReturned": 1, "treatmentsTruncated": True}
     assert compact_summary_problems(one, rest, 1) == []

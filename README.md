@@ -140,9 +140,10 @@ three files; `McpSystemPromptTest` checks it.
 Tool output is shaped in the MCP layer only (REST responses are unchanged): annotation tools return a compact summary
 with the highest-level therapeutic evidence rows, each labelled `sensitivity` or `resistance` (`treatmentLimit`, default 5), and only counts and highest levels for diagnostic and prognostic evidence, unless `detail: "full"` is passed; the cancer gene list and
 curated gene tools are filtered (`hugoSymbols`, `geneTypes`) and paged (`limit` default 50, max 500; `offset`), with
-curated gene evidence opt-in; and every data result carries a `provenance` object (data version, oncokb.org links, citation,
+curated gene evidence opt-in; the REST `errors` list is kept, and never cut away, so an invalid variant is not mistaken for one without an entry; and every data result carries a `provenance` object (data version, oncokb.org links, citation,
 research-use disclaimer). The data is in `structuredContent`; the text content is a summary of at most
-930 bytes that is safe to read on its own (calls, levels, row counts, what is resistance, what was cut)
+930 bytes that is safe to read on its own (validation errors first, calls, levels, row counts, what is
+resistance, what was cut and by which limit)
 but does not list the evidence rows, so a client should forward `structuredContent` to the model.
 
 Run the MCP tests without a database using:
