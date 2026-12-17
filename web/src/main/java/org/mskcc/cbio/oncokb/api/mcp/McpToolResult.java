@@ -333,6 +333,10 @@ final class McpToolResult {
             return (limited ? "cut by treatmentLimit " + allowed + " and the size limit" : "cut by the size limit")
                 + "; raising treatmentLimit will not help";
         }
+        if (payload.has(McpResultCap.FIELD)) {
+            // Something else was cut to fit, so there is no room for more rows either.
+            return "limited by treatmentLimit " + allowed;
+        }
         return allowed < McpCompaction.MAX_TREATMENT_LIMIT ? "limited by treatmentLimit; raise it for more"
             : "treatmentLimit is at its maximum; to see others, " + narrower(payload);
     }

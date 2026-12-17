@@ -160,6 +160,13 @@ public class McpToolTextTest {
         assertTrue(text, text.contains("To see more, pass a tumor type."));
         assertOnlyPortion(text);
 
+        // The size cap cut something other than the rows treatmentLimit let through.
+        ObjectNode longSummary = body(30, 0).put("variantSummary", repeat('s', 5000));
+        text = text(McpResultCap.apply(mapper, McpProvenance.apply(McpCompaction.compactAnnotation(longSummary, 2), "v9.9"),
+            McpResultCap.MIN_PAYLOAD_BYTES, McpCompaction::reconcile));
+        assertTrue(text, text.contains("2 returned, highest level first (limited by treatmentLimit 2)"));
+        assertOnlyPortion(text);
+
         // Both, below and at the maximum.
         for (int limit : new int[]{40, 50}) {
             text = text(compact(300, limit, null, McpResultCap.MIN_PAYLOAD_BYTES));
