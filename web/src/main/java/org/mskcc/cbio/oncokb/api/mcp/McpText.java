@@ -54,6 +54,16 @@ final class McpText {
         return value.substring(0, keep);
     }
 
+    /** Like {@link #prefix}, from the end: at most {@code keepChars} chars, never half a surrogate pair. */
+    static String suffix(String value, int keepChars) {
+        int from = Math.max(0, value.length() - Math.max(0, keepChars));
+        if (from > 0 && from < value.length() && Character.isLowSurrogate(value.charAt(from))
+            && Character.isHighSurrogate(value.charAt(from - 1))) {
+            from++;
+        }
+        return value.substring(from);
+    }
+
     /**
      * {@code value} shortened, on a code point boundary, so its UTF-8 encoding with
      * {@code marker} appended is at most {@code maxBytes}; unchanged when it already fits.

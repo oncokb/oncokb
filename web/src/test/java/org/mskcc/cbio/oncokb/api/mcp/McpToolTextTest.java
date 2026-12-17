@@ -22,10 +22,11 @@ public class McpToolTextTest {
     @Test
     public void compactTextSaysWhatIsResistanceAndWhatIsOnlyCounted() throws Exception {
         String text = text(McpCompaction.compactAnnotation(body(30, 12), 5));
+        assertFalse(text, text.contains("INVALID INPUT"));
         assertTrue(text, text.startsWith("BRAF V600E: oncogenic Oncogenic; highest sensitive level LEVEL_1; "
             + "highest resistance level LEVEL_R1 (resistance: not a recommended treatment); "));
         assertTrue(text, text.contains("30 therapeutic evidence rows (20 sensitivity, 10 resistance), 5 returned, highest level first"));
-        assertTrue(text, text.contains("12 diagnostic and 3 prognostic evidence rows (counts only, use detail=full for the rows)"));
+        assertTrue(text, text.contains("12 diagnostic and 3 prognostic evidence rows (counts only; see detail=full)"));
         assertTrue(text, text.contains("no tumor type given, so evidence is from any tumor type"));
         assertTrue(text, text.contains("data version v9.9"));
         assertTrue(text, text.contains("if you cannot see it, say so and do not guess drugs"));
@@ -52,13 +53,180 @@ public class McpToolTextTest {
     public void vusAndMissingEntriesAreToldApart() throws Exception {
         ObjectNode vus = body(0, 0).put("oncogenic", "Unknown").put("vus", true);
         String text = text(McpCompaction.compactAnnotation(vus, 5));
-        assertTrue(text, text.contains("listed as a VUS, which does not mean benign"));
+        assertTrue(text, text.contains("VUS, which does not mean benign"));
         assertFalse(text, text.contains("no OncoKB entry"));
 
         ObjectNode absent = body(0, 0).put("oncogenic", "Unknown").put("variantExist", false);
         text = text(McpCompaction.compactAnnotation(absent, 5));
         assertTrue(text, text.contains("no OncoKB entry for this exact variant"));
         assertFalse(text, text.contains("VUS"));
+    }
+
+    private static final String MISMATCH = "BRAF A600E: The reference amino acid at position 600 is V instead of A on the OncoKB GRCh37 canonical transcript.";
+    private static final String OUT_OF_RANGE = "BRAF V9999E: position 9999 exceeds the BRAF GRCh37 canonical protein length of 766.";
+
+    /** OncoKB leaves an invalid variant unannotated, which must not read as "no entry". */
+    @Test
+    public void invalidVariantIsReportedFirstAndNotAsAMissingEntry() throws Exception {
+        for (String[] error : new String[][]{{"REFERENCE_ALLELE_MISMATCH", MISMATCH}, {"POSITION_OUT_OF_RANGE", OUT_OF_RANGE}}) {
+            ObjectNode body = invalid(error[0], error[1]);
+            for (ObjectNode payload : Arrays.asList(McpCompaction.compactAnnotation(body, 5), McpCompaction.fullAnnotation(body))) {
+                assertEquals(body.get("errors"), payload.get("errors"));
+                String text = text(payload);
+                assertTrue(text, text.startsWith("INVALID INPUT: " + error[1] + " The variant does not match the reference sequence or is malformed; check the input. This does not show whether OncoKB has an entry"));
+                assertFalse(text, text.contains("no OncoKB entry"));
+                // Defaults, not findings.
+                assertFalse(text, text.contains("Unknown"));
+                assertFalse(text, text.contains("evidence row"));
+                assertTrue(text, text.contains(McpProvenance.DISCLAIMER));
+            }
+        }
+        ObjectNode valid = body(1, 0);
+        valid.putArray("errors");
+        assertFalse("no empty errors list in a compact result", McpCompaction.compactAnnotation(valid, 5).has("errors"));
+    }
+
+    @Test
+    public void validationErrorsSurviveTheSizeCap() throws Exception {
+        // The message repeats the input, so a long fusion name makes a long message with its reason last.
+        String name = repeat('A', 20000) + "-B-C Fusion";
+        String reason = " does not follow HGNC fusion nomenclature. Use :: to separate fusion gene partners.";
+        ObjectNode body = invalid("AMBIGUOUS_FUSION_SEPARATOR", name + reason);
+        ((ObjectNode) body.get("query")).put("alteration", name);
+        for (ObjectNode payload : Arrays.asList(McpCompaction.compactAnnotation(body, 5), McpCompaction.fullAnnotation(body))) {
+            ObjectNode cut = McpResultCap.apply(mapper, McpProvenance.apply(payload, "v9.9"), McpResultCap.MIN_PAYLOAD_BYTES, McpCompaction::reconcile);
+            assertTrue(McpResultCap.size(mapper, cut) <= McpResultCap.MIN_PAYLOAD_BYTES);
+            assertEquals("AMBIGUOUS_FUSION_SEPARATOR", cut.at("/errors/0/type").asText());
+            assertTrue(cut.at("/errors/0/message").asText().endsWith(reason));
+            assertTrue("the cut is recorded", cut.at("/truncation/cuts").has("/errors/0/message"));
+            String text = text(cut);
+            assertTrue(text, text.startsWith("INVALID INPUT: AAA"));
+            assertTrue(text, text.contains(reason));
+            assertFalse("a tumor type does not shorten the caller's input", text.contains("tumor type"));
+            assertOnlyPortion(text);
+        }
+        // The last resort omits the data but still says the input was invalid.
+        ObjectNode huge = McpCompaction.fullAnnotation(invalid("REFERENCE_ALLELE_MISMATCH", MISMATCH));
+        for (int i = 0; i < 600; i++) {
+            huge.put("field" + i, i);
+        }
+        ObjectNode omitted = McpResultCap.apply(mapper, McpProvenance.apply(huge, "v9.9"), McpResultCap.MIN_PAYLOAD_BYTES);
+        assertFalse(omitted.has("query"));
+        assertEquals(MISMATCH, omitted.at("/errors/0/message").asText());
+        String text = text(omitted);
+        assertTrue(text, text.startsWith("INVALID INPUT: " + MISMATCH));
+        assertTrue(text, text.contains("was omitted"));
+    }
+
+    /** HGVS and genomic lookups report a variant that could not be placed here, not in errors. */
+    @Test
+    public void unplacedVariantIsNotAMissingEntry() throws Exception {
+        ObjectNode body = body(0, 0).put("oncogenic", "Unknown").put("variantExist", false).put("geneExist", false);
+        ObjectNode query = (ObjectNode) body.get("query");
+        query.removeAll();
+        query.put("hgvsInfo", "Genome Nexus was not able to annotate this variant.");
+        for (ObjectNode payload : Arrays.asList(McpCompaction.compactAnnotation(body, 5), McpCompaction.fullAnnotation(body))) {
+            String text = text(payload);
+            assertTrue(text, text.startsWith("Genome Nexus was not able to annotate this variant, so check the input"));
+            assertFalse(text, text.contains("no OncoKB entry"));
+            assertFalse(text, text.contains("gene not found"));
+        }
+    }
+
+    @Test
+    public void textNamesTheLimitThatCutTheTreatments() throws Exception {
+        // Neither limit.
+        String text = text(compact(4, 5, null, 0));
+        assertTrue(text, text.contains("The compact summary is in structuredContent"));
+        assertFalse(text, text.contains("treatmentLimit"));
+        assertFalse(text, text.contains("complete result"));
+
+        // treatmentLimit only: raising it helps until it is at its maximum.
+        text = text(compact(30, 5, null, 0));
+        assertTrue(text, text.contains("5 returned, highest level first (limited by treatmentLimit; raise it for more)"));
+        assertFalse(text, text.contains("size limit"));
+        assertOnlyPortion(text);
+        text = text(compact(60, 50, null, 0));
+        assertTrue(text, text.contains("treatmentLimit is at its maximum; to see others, pass a tumor type"));
+        assertFalse(text, text.contains("raise it"));
+        assertOnlyPortion(text);
+        text = text(compact(60, 50, "MEL", 0));
+        assertFalse("one was already given", text.contains("pass a tumor type"));
+
+        // Size cap only.
+        ObjectNode cut = compact(45, 50, null, McpResultCap.MIN_PAYLOAD_BYTES);
+        text = text(cut);
+        assertTrue(text, text.contains(cut.get("treatments").size() + " returned, highest level first (cut by the size limit; raising treatmentLimit will not help)"));
+        assertTrue(text, text.contains("To see more, pass a tumor type."));
+        assertOnlyPortion(text);
+
+        // Both, below and at the maximum.
+        for (int limit : new int[]{40, 50}) {
+            text = text(compact(300, limit, null, McpResultCap.MIN_PAYLOAD_BYTES));
+            assertTrue(text, text.contains("(cut by treatmentLimit " + limit + " and the size limit; raising treatmentLimit will not help)"));
+            assertOnlyPortion(text);
+        }
+    }
+
+    @Test
+    public void fullTextIsCompleteOnlyWhenNothingWasCut() throws Exception {
+        ObjectNode full = McpProvenance.apply(McpCompaction.fullAnnotation(body(300, 2)), "v9.9");
+        String text = text(full.deepCopy());
+        assertTrue(text, text.contains("The complete result is in structuredContent"));
+        text = text(McpResultCap.apply(mapper, full, McpResultCap.MIN_PAYLOAD_BYTES, McpCompaction::reconcile));
+        assertTrue(text, text.contains("To see more, use detail=compact or pass a tumor type."));
+        assertFalse(text, text.contains("treatmentLimit"));
+        assertOnlyPortion(text);
+
+        full = McpProvenance.apply(McpCompaction.fullAnnotation(body(0, 300)), "v9.9");
+        ObjectNode cut = McpResultCap.apply(mapper, full, McpResultCap.MIN_PAYLOAD_BYTES, McpCompaction::reconcile);
+        text = text(cut);
+        assertTrue(text, text.contains("300 diagnostic and 3 prognostic evidence rows, only " + cut.get("diagnosticImplications").size() + " and 3 returned"));
+        assertOnlyPortion(text);
+    }
+
+    @Test
+    public void cutGeneListIsNotCalledComplete() throws Exception {
+        ArrayNode genes = mapper.createArrayNode();
+        for (int i = 0; i < 300; i++) {
+            genes.addObject().put("hugoSymbol", "GENE" + i);
+        }
+        ObjectNode page = McpCompaction.pageGenes(genes, new McpCompaction.GenePage(null, null, 200, null, false), gene -> false);
+        String text = text(page.deepCopy());
+        assertTrue(text, text.contains("The returned page is in structuredContent"));
+        assertFalse(text, text.contains("complete result"));
+
+        ObjectNode cut = McpResultCap.apply(mapper, McpProvenance.apply(page, "v9.9"), McpResultCap.MIN_PAYLOAD_BYTES, McpCompaction::reconcile);
+        int returned = cut.get("genes").size();
+        text = text(cut);
+        assertTrue(text, text.contains("call again with offset " + returned + " and limit " + returned));
+        assertFalse(text, text.contains("tumor type"));
+        assertOnlyPortion(text);
+    }
+
+    private static void assertOnlyPortion(String text) {
+        assertTrue(text, text.contains("Only the returned portion is in structuredContent"));
+        assertFalse(text, text.contains("complete result"));
+    }
+
+    /** A compact result with {@code treatmentLimit} applied, then the size cap unless it is 0. */
+    private ObjectNode compact(int treatments, int treatmentLimit, String tumorType, int maxBytes) throws Exception {
+        ObjectNode body = body(treatments, 0);
+        ((ObjectNode) body.get("query")).put("tumorType", tumorType);
+        ObjectNode payload = McpProvenance.apply(McpCompaction.compactAnnotation(body, treatmentLimit), "v9.9");
+        return maxBytes == 0 ? payload : McpResultCap.apply(mapper, payload, maxBytes, McpCompaction::reconcile);
+    }
+
+    /** What core returns for a variant that fails validation: gene-level content and defaults. */
+    private ObjectNode invalid(String type, String message) {
+        ObjectNode body = mapper.createObjectNode();
+        body.putObject("query").put("hugoSymbol", "BRAF").put("alteration", message.substring(5, message.indexOf(':', 5))).putNull("tumorType");
+        body.put("geneExist", true).put("variantExist", false).put("oncogenic", "Unknown").put("vus", false).put("dataVersion", "v9.9");
+        body.putArray("errors").addObject().put("type", type).put("message", message);
+        body.putArray("treatments");
+        body.putArray("diagnosticImplications");
+        body.putArray("prognosticImplications");
+        return body;
     }
 
     @Test

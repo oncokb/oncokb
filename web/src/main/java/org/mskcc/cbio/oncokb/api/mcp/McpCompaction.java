@@ -32,6 +32,8 @@ final class McpCompaction {
     static final int MAX_TREATMENT_LIMIT = 50;
     static final int DEFAULT_PAGE_LIMIT = 50;
     static final int MAX_PAGE_LIMIT = 500;
+    /** The REST field that says why a query was invalid: a list of {@code type} and {@code message}. */
+    static final String ERRORS_FIELD = "errors";
     static final String EVIDENCE_SENSITIVITY = "sensitivity";
     static final String EVIDENCE_RESISTANCE = "resistance";
 
@@ -73,7 +75,8 @@ final class McpCompaction {
     }
 
     /**
-     * The compact summary of an annotation REST body (somatic or germline): the resolved query,
+     * The compact summary of an annotation REST body (somatic or germline): the resolved query, the
+     * validation errors if there are any (without them an invalid variant looks like an uncurated one),
      * oncogenicity/pathogenicity, the mutation effect, the highest levels, short summaries, and the
      * {@code treatmentLimit} most important treatments, with explicit counts when some are left
      * out.
@@ -88,6 +91,10 @@ final class McpCompaction {
             for (String field : QUERY_FIELDS) {
                 copyIfPresent(query, compactQuery, field);
             }
+        }
+        JsonNode errors = full.get(ERRORS_FIELD);
+        if (arraySize(errors) > 0) {
+            out.set(ERRORS_FIELD, errors.deepCopy());
         }
         for (String field : SCALAR_FIELDS) {
             copyIfPresent(full, out, field);

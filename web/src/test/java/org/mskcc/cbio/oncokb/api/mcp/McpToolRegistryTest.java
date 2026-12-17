@@ -5,16 +5,22 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.Before;
 import org.junit.Test;
 import org.mskcc.cbio.oncokb.apiModels.CuratedGene;
+import org.mskcc.cbio.oncokb.apiModels.ValidationError;
 import org.mskcc.cbio.oncokb.model.CancerGene;
 import org.mskcc.cbio.oncokb.model.Drug;
 import org.mskcc.cbio.oncokb.model.GeneType;
+import org.mskcc.cbio.oncokb.model.GermlineIndicatorQueryResp;
 import org.mskcc.cbio.oncokb.model.IndicatorQueryTreatment;
 import org.mskcc.cbio.oncokb.model.LevelOfEvidence;
 import org.mskcc.cbio.oncokb.model.Query;
 import org.mskcc.cbio.oncokb.model.SomaticIndicatorQueryResp;
+import org.mskcc.cbio.oncokb.model.ValidationErrorType;
 import org.mskcc.cbio.oncokb.apiModels.TumorType;
 import org.mskcc.cbio.oncokb.service.CancerGeneService;
+import org.mskcc.cbio.oncokb.service.GermlineAnnotationService;
 import org.mskcc.cbio.oncokb.service.SomaticAnnotationService;
+import org.springframework.cglib.proxy.Enhancer;
+import org.springframework.cglib.proxy.FixedValue;
 import org.springframework.http.HttpStatus;
 import org.springframework.objenesis.ObjenesisStd;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -362,6 +368,40 @@ public class McpToolRegistryTest {
                 result.at("/content/0/text").asText());
         }
         assertEquals("Missing required argument 'name'.", call("get_guide", "{}").at("/content/0/text").asText());
+    }
+
+    /** Every annotation tool, in both detail modes: validation errors, or hgvsInfo for the germline tools, which have none. */
+    @Test
+    public void everyAnnotationToolReportsAnInvalidVariant() throws Exception {
+        String message = "BRAF A600E: The reference amino acid at position 600 is V instead of A on the OncoKB GRCh37 canonical transcript.";
+        SomaticIndicatorQueryResp somatic = new ObjenesisStd().newInstance(SomaticIndicatorQueryResp.class);
+        somatic.setQuery(new Query());
+        somatic.setGeneExist(false);
+        somatic.setVariantExist(false);
+        somatic.setErrors(Collections.singletonList(new ValidationError(ValidationErrorType.REFERENCE_ALLELE_MISMATCH, message)));
+        GermlineIndicatorQueryResp germline = new ObjenesisStd().newInstance(GermlineIndicatorQueryResp.class);
+        germline.setQuery(new Query());
+        germline.getQuery().setHgvsInfo("Genome Nexus was not able to annotate this variant.");
+        germline.setGeneExist(false);
+        germline.setVariantExist(false);
+        registry.somaticAnnotationService = (SomaticAnnotationService) Enhancer.create(SomaticAnnotationService.class, (FixedValue) () -> somatic);
+        registry.germlineAnnotationService = (GermlineAnnotationService) Enhancer.create(GermlineAnnotationService.class, (FixedValue) () -> germline);
+        for (String name : ANNOTATION_TOOLS) {
+            for (String detail : new String[]{"compact", "full"}) {
+                McpTool tool = registry.getTool(name);
+                JsonNode result = call(name, arguments(tool, "detail", "\"" + detail + "\""));
+                assertFalse(name + result, result.get("isError").asBoolean());
+                String text = result.at("/content/0/text").asText();
+                if (name.contains("germline")) {
+                    assertTrue(name + text, text.startsWith("Genome Nexus was not able to annotate this variant, so check the input"));
+                } else {
+                    assertEquals(name, message, result.at("/structuredContent/errors/0/message").asText());
+                    assertEquals(name, "REFERENCE_ALLELE_MISMATCH", result.at("/structuredContent/errors/0/type").asText());
+                    assertTrue(name + text, text.startsWith("INVALID INPUT: " + message));
+                }
+                assertFalse(name + text, text.contains("no OncoKB entry") || text.contains("gene not found"));
+            }
+        }
     }
 
     /** The tool's required arguments with valid values, and {@code name} set to a JSON literal. */

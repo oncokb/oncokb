@@ -24,8 +24,13 @@ when the coordinates come from a GRCh38 assembly. This check is skipped for alte
 curates verbatim and when no cached sequence is available, so the absence of a validation message
 does not prove the change was checked. When the check does run and a reference residue is not on
 the canonical sequence, a position is past the end of the protein, or the change is malformed,
-OncoKB reports the reason instead of annotating a made-up variant; do not silently correct the
-change.
+OncoKB reports the reason in the result's `errors` list instead of annotating a made-up variant;
+do not silently correct the change. Such a result also has `variantExist: false`, but that is not a
+missing entry: the variant was never looked up. An ambiguous fusion name is reported the same way.
+
+For genomic changes and HGVS, `query.hgvsInfo` says when Genome Nexus could not annotate the variant
+or placed it outside the transcripts OncoKB annotates. Check the input (the reference allele, position
+and reference genome) before reporting such a variant as missing from OncoKB.
 
 Copy number changes are not protein changes: use `annotate_copyNumberAlterations` with an
 amplification/deletion type. Fusions and other structural variants belong in

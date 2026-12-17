@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -18,7 +19,7 @@ import java.util.List;
  *     clients that show the model only one of the two would otherwise hide the document.</li>
  * </ul>
  * Some clients pass only the text content to the model. The summary therefore has to be safe on its
- * own: it names the call, the highest levels and the row counts, says which evidence is resistance,
+ * own: it starts with any validation error, names the call, the highest levels and the row counts, says which evidence is resistance,
  * what is only counted, and what was cut, and tells the model not to guess the rest. These come
  * first; the free-text variant summary goes last, so shortening the text never drops them.
  */
@@ -33,7 +34,12 @@ final class McpToolResult {
     static final String ERROR_INTERNAL = "internal";
 
     /** Longest gene, alteration or tumor type repeated in the summary, in UTF-8 bytes. */
-    private static final int MAX_SUBJECT_PART_BYTES = 60;
+    private static final int MAX_SUBJECT_PART_BYTES = 45;
+
+    /** Most validation messages repeated in the summary, and how much of each end of a long one. */
+    private static final int MAX_ERRORS_IN_TEXT = 2;
+    private static final int ERROR_HEAD_BYTES = 50;
+    private static final int ERROR_TAIL_CHARS = 150;
 
     /** Less room than this is not worth a piece of the variant summary. */
     private static final int MIN_SUMMARY_BYTES = 40;
@@ -131,22 +137,23 @@ final class McpToolResult {
     static String summarize(JsonNode payload) {
         JsonNode truncation = payload.path(McpResultCap.FIELD);
         boolean cut = truncation.path("truncated").asBoolean(false);
-        // The cap's last resort keeps only the truncation note and the provenance.
-        boolean omitted = cut && payload.size() == (payload.has(McpProvenance.FIELD) ? 2 : 1);
+        // The cap's last resort drops the data, and with it the list of cuts.
+        boolean omitted = cut && !truncation.has("cuts");
+        String problem = inputProblem(payload);
 
         StringBuilder tail = new StringBuilder();
         if (omitted) {
             tail.append("The result exceeded the size limit and was omitted; narrow the query. ");
         } else {
             if (cut) {
-                tail.append("The result was cut to fit the size limit; see the truncation object. ");
+                tail.append("The result was cut to fit the size limit; see truncation.cuts. ").append(sizeLimitAdvice(payload));
             }
-            tail.append("The complete result is in structuredContent; if you cannot see it, say so and do not guess drugs, genes or other details. ");
+            tail.append(returnedPart(payload, cut)).append(" is in structuredContent; if you cannot see it, say so and do not guess drugs, genes or other details. ");
         }
         tail.append(McpProvenance.DISCLAIMER);
 
         if (!omitted && payload.path("query").isObject()) {
-            String head = annotationSubject(payload.get("query"));
+            String head = problem + annotationSubject(payload.get("query"));
             String facts = joinWithin(annotationFacts(payload), MAX_TEXT_BYTES - McpText.utf8Length(head) - McpText.utf8Length(tail.toString()) - 2);
             String text = head + (facts.isEmpty() ? "annotation returned" : facts) + ". " + tail;
             String summary = textOf(payload, "variantSummary");
@@ -154,9 +161,9 @@ final class McpToolResult {
             int room = MAX_TEXT_BYTES - McpText.utf8Length(text) - 1;
             return summary.isEmpty() || room < MIN_SUMMARY_BYTES ? text : text + " " + McpText.truncateUtf8(summary, room, McpText.ELLIPSIS);
         }
-        StringBuilder text = new StringBuilder();
+        StringBuilder text = new StringBuilder(problem);
         if (!omitted) {
-            if (payload.path("genes").isArray() && payload.path("total").isInt()) {
+            if (isGenePage(payload)) {
                 text.append(genePage(payload));
             } else {
                 text.append(fieldNames(payload));
@@ -167,6 +174,71 @@ final class McpToolResult {
             text.append("OncoKB data version ").append(dataVersion).append(". ");
         }
         return text.append(tail).toString();
+    }
+
+    /**
+     * What is wrong with the queried variant, or an empty string. OncoKB leaves such a variant
+     * unannotated, which otherwise looks the same as a valid variant it has no entry for.
+     */
+    private static String inputProblem(JsonNode payload) {
+        JsonNode errors = payload.path(McpCompaction.ERRORS_FIELD);
+        if (!hasErrors(payload)) {
+            return "";
+        }
+        StringBuilder text = new StringBuilder("INVALID INPUT: ");
+        for (int i = 0; i < Math.min(errors.size(), MAX_ERRORS_IN_TEXT); i++) {
+            String message = textOf(errors.get(i), "message");
+            if (message.isEmpty()) {
+                message = textOf(errors.get(i), "type");
+            } else if (message.length() > ERROR_HEAD_BYTES + ERROR_TAIL_CHARS) {
+                message = McpText.truncateUtf8(message, ERROR_HEAD_BYTES, McpText.ELLIPSIS) + McpText.suffix(message, ERROR_TAIL_CHARS);
+            }
+            text.append(message).append(message.endsWith(".") ? " " : ". ");
+        }
+        text.append("The variant does not match the reference sequence or is malformed; check the input. ");
+        if (!payload.path("variantExist").asBoolean(false)) {
+            text.append("This does not show whether OncoKB has an entry for the intended variant. ");
+        }
+        return text.toString();
+    }
+
+    private static boolean hasErrors(JsonNode payload) {
+        JsonNode errors = payload.path(McpCompaction.ERRORS_FIELD);
+        return errors.isArray() && errors.size() > 0;
+    }
+
+    /** What structuredContent holds. Only a result nothing was left out of is called complete. */
+    private static String returnedPart(JsonNode payload, boolean cut) {
+        if (cut || payload.path("treatmentsTruncated").asBoolean(false)) {
+            return "Only the returned portion";
+        }
+        if (isGenePage(payload)) {
+            return "The returned page";
+        }
+        return McpCompaction.DETAIL_COMPACT.equals(textOf(payload, "detail")) ? "The compact summary" : "The complete result";
+    }
+
+    /** How to get what the size limit cut from an annotation; empty when nothing in the request would help. */
+    private static String sizeLimitAdvice(JsonNode payload) {
+        if (!payload.path("query").isObject()) {
+            return "";
+        }
+        Iterator<String> cuts = payload.path(McpResultCap.FIELD).path("cuts").fieldNames();
+        while (cuts.hasNext()) {
+            String path = cuts.next();
+            if (path.startsWith("/treatments") || path.startsWith("/diagnosticImplications") || path.startsWith("/prognosticImplications")) {
+                return "To see more, " + (McpCompaction.DETAIL_FULL.equals(textOf(payload, "detail")) ? "use detail=compact or " : "") + narrower(payload) + ". ";
+            }
+        }
+        return "";
+    }
+
+    private static String narrower(JsonNode payload) {
+        return textOf(payload.path("query"), "tumorType").isEmpty() ? "pass a tumor type" : "filter by evidenceType if the tool has it";
+    }
+
+    private static boolean isGenePage(JsonNode payload) {
+        return payload.path("genes").isArray() && payload.path("total").isInt();
     }
 
     private static String annotationSubject(JsonNode query) {
@@ -181,6 +253,19 @@ final class McpToolResult {
     /** What the text says about an annotation, most important first. */
     private static List<String> annotationFacts(JsonNode payload) {
         List<String> facts = new ArrayList<>();
+        boolean invalid = hasErrors(payload);
+        boolean variantExists = payload.path("variantExist").asBoolean(false);
+        if (invalid && !variantExists) {
+            // Defaults such as "Unknown" and "0 rows" would read as findings about the variant.
+            facts.add("not annotated");
+            addFact(facts, payload, "dataVersion", "data version", "");
+            return facts;
+        }
+        // Set when Genome Nexus could not place an HGVS or genomic change; a wrong reference allele is one reason.
+        String unresolved = variantExists ? "" : StringUtils.removeEnd(textOf(payload.path("query"), "hgvsInfo"), ".");
+        if (!unresolved.isEmpty()) {
+            facts.add(unresolved + ", so check the input before reporting it as missing from OncoKB");
+        }
         addFact(facts, payload, "oncogenic", "oncogenic", "");
         addFact(facts, payload, "pathogenic", "pathogenic", " (germline)");
         addFact(facts, payload, "highestSensitiveLevel", "highest sensitive level", "");
@@ -189,9 +274,11 @@ final class McpToolResult {
             facts.add("no tumor type given, so evidence is from any tumor type");
         }
         if (payload.path("vus").asBoolean(false) || payload.path("VUS").asBoolean(false)) {
-            facts.add("listed as a VUS, which does not mean benign");
+            facts.add("VUS, which does not mean benign");
         }
-        if (payload.path("geneExist").isBoolean() && !payload.path("geneExist").asBoolean()) {
+        if (!unresolved.isEmpty() || invalid) {
+            // Not a valid lookup, so a missing gene or variant proves nothing.
+        } else if (payload.path("geneExist").isBoolean() && !payload.path("geneExist").asBoolean()) {
             facts.add("gene not found in OncoKB");
         } else if (payload.path("variantExist").isBoolean() && !payload.path("variantExist").asBoolean()) {
             facts.add("no OncoKB entry for this exact variant");
@@ -219,7 +306,8 @@ final class McpToolResult {
                 + " (" + payload.path("sensitiveTreatmentsTotal").asInt() + " sensitivity, "
                 + payload.path("resistanceTreatmentsTotal").asInt() + " resistance)";
             if (payload.path("treatmentsTruncated").asBoolean(false)) {
-                fact += ", " + payload.path("treatmentsReturned").asInt() + " returned, highest level first (for more raise treatmentLimit)";
+                int returned = payload.path("treatmentsReturned").asInt();
+                fact += ", " + returned + " returned" + (returned > 0 ? ", highest level first (" : " (") + treatmentCutCause(payload) + ")";
             }
             facts.add(fact);
         } else if (treatments.isArray()) {
@@ -236,21 +324,40 @@ final class McpToolResult {
         }
     }
 
+    /** Which limit left out treatments of a compact result, and what helps against that limit. */
+    private static String treatmentCutCause(JsonNode payload) {
+        // Before the size limit applied, treatmentLimit had let through this many.
+        int allowed = originalCount(payload, "treatments");
+        boolean limited = allowed < payload.path("treatmentsTotal").asInt();
+        if (payload.path("treatmentsReturned").asInt() < allowed) {
+            return (limited ? "cut by treatmentLimit " + allowed + " and the size limit" : "cut by the size limit")
+                + "; raising treatmentLimit will not help";
+        }
+        return allowed < McpCompaction.MAX_TREATMENT_LIMIT ? "limited by treatmentLimit; raise it for more"
+            : "treatmentLimit is at its maximum; to see others, " + narrower(payload);
+    }
+
     private static void addDiagnosticAndPrognostic(List<String> facts, JsonNode payload) {
         if (payload.path("diagnosticImplicationsTotal").isInt() && payload.path("prognosticImplicationsTotal").isInt()) {
             int diagnostic = payload.get("diagnosticImplicationsTotal").asInt();
             int prognostic = payload.get("prognosticImplicationsTotal").asInt();
             facts.add(diagnostic + " diagnostic and " + prognostic + " prognostic evidence rows"
-                + (diagnostic + prognostic > 0 ? " (counts only, use detail=full for the rows)" : ""));
+                + (diagnostic + prognostic > 0 ? " (counts only; see detail=full)" : ""));
         } else if (payload.path("diagnosticImplications").isArray() && payload.path("prognosticImplications").isArray()) {
             facts.add(originalCount(payload, "diagnosticImplications") + " diagnostic and "
-                + originalCount(payload, "prognosticImplications") + " prognostic evidence rows");
+                + originalCount(payload, "prognosticImplications") + " prognostic evidence rows"
+                + (wasCut(payload, "diagnosticImplications") || wasCut(payload, "prognosticImplications")
+                    ? ", only " + payload.get("diagnosticImplications").size() + " and " + payload.get("prognosticImplications").size() + " returned" : ""));
         }
     }
 
     /** The size of a top-level array before the result cap cut it. */
     private static int originalCount(JsonNode payload, String field) {
         return payload.path(McpResultCap.FIELD).path("cuts").path("/" + field).path("originalCount").asInt(payload.path(field).size());
+    }
+
+    private static boolean wasCut(JsonNode payload, String field) {
+        return payload.path(field).size() < originalCount(payload, field);
     }
 
     private static String rows(int count, String kind) {

@@ -25,8 +25,9 @@ import java.util.Map;
  * even when thousands of equal values each have to be cut. After every pass the
  * {@link Reconciler} recomputes counts that depend on the cut arrays, and the payload is measured
  * again, so the counts always describe the final arrays. The {@value #FIELD} and
- * {@link McpProvenance#FIELD} objects are never cut. If nothing cuttable is left and the payload is
- * still too large, it is replaced by the truncation note and provenance alone.
+ * {@link McpProvenance#FIELD} objects are never cut, and validation errors are never removed (only a
+ * very long message is shortened), because a result without them reads as a valid answer. If nothing cuttable is left and the payload is
+ * still too large, it is replaced by the truncation note, the provenance and any validation errors.
  * <p>
  * The cap must be at least {@link #MIN_PAYLOAD_BYTES}; that always leaves room for the fallback,
  * so the result is guaranteed to fit.
@@ -47,6 +48,12 @@ final class McpResultCap {
      * shrinks the payload, and this bounds the work regardless.
      */
     private static final int MAX_PASSES = 50;
+    /**
+     * What is kept of a long validation message. It repeats the caller's input first and gives the
+     * reason last, so both ends are kept.
+     */
+    private static final int ERROR_HEAD_CHARS = 100;
+    private static final int ERROR_TAIL_CHARS = 300;
     /** Least extra to remove per cut, for the note that records it. */
     private static final int MIN_RECORD_BYTES = 64;
 
@@ -86,7 +93,7 @@ final class McpResultCap {
         note.put("maxBytes", maxBytes);
         note.put("originalBytes", originalBytes);
         note.put("message", "The result exceeded the " + maxBytes + "-byte limit, so the values listed in cuts were shortened, and the counts in the result describe what is left. "
-            + "Narrow the query (filters, a smaller limit, or detail=compact) or page with nextOffset to see the rest.");
+            + "To see more, page or filter a gene list, or for an annotation pass a tumor type or use detail=compact.");
         ObjectNode cuts = note.putObject("cuts");
         // The note goes before provenance so provenance stays last.
         JsonNode provenance = payload.remove(McpProvenance.FIELD);
@@ -95,6 +102,7 @@ final class McpResultCap {
             payload.set(McpProvenance.FIELD, provenance);
         }
 
+        shortenErrorMessages(payload, cuts);
         for (int pass = 0; pass < MAX_PASSES; pass++) {
             int excess = size(mapper, payload) - maxBytes;
             if (excess <= 0) {
@@ -126,7 +134,41 @@ final class McpResultCap {
         if (size(mapper, payload) <= maxBytes) {
             return payload;
         }
-        return fallback(mapper, note, provenance, maxBytes);
+        return withErrors(mapper, fallback(mapper, note, provenance, maxBytes), payload.get(McpCompaction.ERRORS_FIELD), maxBytes);
+    }
+
+    private static void shortenErrorMessages(ObjectNode payload, ObjectNode cuts) {
+        JsonNode errors = payload.path(McpCompaction.ERRORS_FIELD);
+        for (int i = 0; errors.isArray() && i < errors.size(); i++) {
+            String message = errors.get(i).path("message").asText();
+            if (!errors.get(i).isObject() || message.length() <= ERROR_HEAD_CHARS + ERROR_TAIL_CHARS + STRING_MARKER.length()) {
+                continue;
+            }
+            String shortened = McpText.prefix(message, ERROR_HEAD_CHARS) + STRING_MARKER + " " + McpText.suffix(message, ERROR_TAIL_CHARS);
+            ((ObjectNode) errors.get(i)).put("message", shortened);
+            cuts.putObject("/" + McpCompaction.ERRORS_FIELD + "/" + i + "/message")
+                .put("originalChars", message.length())
+                .put("returnedChars", shortened.length() - STRING_MARKER.length() - 1);
+        }
+    }
+
+    /** Puts the validation errors back into an omitted result, or their types alone if that is all that fits. */
+    private static ObjectNode withErrors(ObjectMapper mapper, ObjectNode replacement, JsonNode errors, int maxBytes) throws JsonProcessingException {
+        if (errors == null || !errors.isArray() || errors.size() == 0) {
+            return replacement;
+        }
+        replacement.set(McpCompaction.ERRORS_FIELD, errors);
+        if (size(mapper, replacement) > maxBytes) {
+            for (JsonNode error : errors) {
+                if (error.isObject()) {
+                    ((ObjectNode) error).remove("message");
+                }
+            }
+        }
+        if (size(mapper, replacement) > maxBytes) {
+            replacement.remove(McpCompaction.ERRORS_FIELD);
+        }
+        return replacement;
     }
 
     /**
@@ -217,7 +259,8 @@ final class McpResultCap {
             while (fields.hasNext()) {
                 Map.Entry<String, JsonNode> field = fields.next();
                 bytes += size(mapper, TextNode.valueOf(field.getKey())) + 1;
-                if (root && (FIELD.equals(field.getKey()) || McpProvenance.FIELD.equals(field.getKey()))) {
+                if (root && (FIELD.equals(field.getKey()) || McpProvenance.FIELD.equals(field.getKey())
+                    || McpCompaction.ERRORS_FIELD.equals(field.getKey()))) {
                     bytes += size(mapper, field.getValue());
                 } else {
                     bytes += measureChild(mapper, node, field.getKey(), -1, field.getValue(),
