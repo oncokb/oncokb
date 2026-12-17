@@ -32,13 +32,36 @@ final class McpText {
                 out.append(ELLIPSIS);
                 break;
             }
-            int type = Character.getType(codePoint);
-            boolean unsafe = Character.isISOControl(codePoint) || type == Character.FORMAT
-                || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
-            out.appendCodePoint(unsafe ? '?' : codePoint);
+            out.appendCodePoint(isUnsafe(codePoint) ? '?' : codePoint);
             count++;
         }
         return out.toString();
+    }
+
+    /**
+     * Text that repeats caller-supplied values, with the same characters replaced as {@link #echo} but
+     * no length limit (the caller of this method bounds it). It never gets longer.
+     */
+    static String clean(String text) {
+        StringBuilder out = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); ) {
+            int codePoint = text.codePointAt(i);
+            i += Character.charCount(codePoint);
+            out.appendCodePoint(isUnsafe(codePoint) ? '?' : codePoint);
+        }
+        return out.toString();
+    }
+
+    private static boolean isUnsafe(int codePoint) {
+        // Invisible and bidi characters Java 8's Unicode data does not know or does not call FORMAT,
+        // such as the isolates U+2066-2069 (Unicode 6.3).
+        if ((codePoint >= 0x2060 && codePoint <= 0x206F) || codePoint == 0x061C || codePoint == 0x180E
+            || (codePoint >= 0xE0000 && codePoint <= 0xE007F)) {
+            return true;
+        }
+        int type = Character.getType(codePoint);
+        return Character.isISOControl(codePoint) || type == Character.FORMAT || type == Character.SURROGATE
+            || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
     }
 
     /**

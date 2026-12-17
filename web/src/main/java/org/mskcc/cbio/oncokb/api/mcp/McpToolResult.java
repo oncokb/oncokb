@@ -34,7 +34,7 @@ final class McpToolResult {
     static final String ERROR_INTERNAL = "internal";
 
     /** Longest gene, alteration or tumor type repeated in the summary, in UTF-8 bytes. */
-    private static final int MAX_SUBJECT_PART_BYTES = 45;
+    private static final int MAX_SUBJECT_PART_BYTES = 40;
 
     /** Most validation messages repeated in the summary, and how much of each end of a long one. */
     private static final int MAX_ERRORS_IN_TEXT = 2;
@@ -82,10 +82,10 @@ final class McpToolResult {
      * {@code maxResultBytes - }{@link #TEXT_RESERVE_BYTES}) in structuredContent, and a bounded
      * summary as the text content. The whole result is at most {@code maxResultBytes}.
      */
-    static ObjectNode success(ObjectMapper mapper, ObjectNode payload, int maxResultBytes) throws JsonProcessingException {
+    static ObjectNode success(ObjectMapper mapper, ObjectNode payload, int maxResultBytes, McpCutAdvice advice) throws JsonProcessingException {
         ObjectNode result = mapper.createObjectNode();
         ObjectNode text = result.putArray("content").addObject().put("type", "text");
-        text.put("text", McpText.truncateUtf8(summarize(payload), MAX_TEXT_BYTES, McpText.ELLIPSIS));
+        text.put("text", McpText.truncateUtf8(summarize(payload, advice), MAX_TEXT_BYTES, McpText.ELLIPSIS));
         result.set("structuredContent", payload);
         result.put("isError", false);
         return fitText(mapper, result, text, maxResultBytes);
@@ -101,7 +101,7 @@ final class McpToolResult {
     static ObjectNode error(ObjectMapper mapper, String kind, String message, ObjectNode provenance, int maxResultBytes) throws JsonProcessingException {
         ObjectNode result = mapper.createObjectNode();
         ObjectNode text = result.putArray("content").addObject().put("type", "text");
-        text.put("text", McpText.truncateUtf8(message == null ? "" : message, MAX_TEXT_BYTES, McpText.ELLIPSIS));
+        text.put("text", McpText.truncateUtf8(message == null ? "" : McpText.clean(message), MAX_TEXT_BYTES, McpText.ELLIPSIS));
         ObjectNode structured = result.putObject("structuredContent");
         structured.putObject("error").put("kind", kind);
         structured.set(McpProvenance.FIELD, provenance);
@@ -132,9 +132,15 @@ final class McpToolResult {
 
     /**
      * A one-paragraph, human-readable summary of an object payload, at most {@link #MAX_TEXT_BYTES}.
-     * It never repeats the payload; the full data is in structuredContent.
+     * It never repeats the payload; the full data is in structuredContent. The query, validation
+     * messages and variant summary repeat the caller's input, so control and format characters are
+     * replaced (structuredContent keeps them, as the REST API returns them).
      */
-    static String summarize(JsonNode payload) {
+    static String summarize(JsonNode payload, McpCutAdvice advice) {
+        return McpText.clean(rawSummary(payload, advice));
+    }
+
+    private static String rawSummary(JsonNode payload, McpCutAdvice advice) {
         JsonNode truncation = payload.path(McpResultCap.FIELD);
         boolean cut = truncation.path("truncated").asBoolean(false);
         // The cap's last resort drops the data, and with it the list of cuts.
@@ -143,18 +149,23 @@ final class McpToolResult {
 
         StringBuilder tail = new StringBuilder();
         if (omitted) {
-            tail.append("The result exceeded the size limit and was omitted; narrow the query. ");
+            tail.append("The result exceeded the size limit and was omitted; send a shorter or narrower request. ");
         } else {
             if (cut) {
-                tail.append("The result was cut to fit the size limit; see truncation.cuts. ").append(sizeLimitAdvice(payload));
+                tail.append("The result was cut to fit the size limit; see truncation.cuts. ");
+                if (payload.path("query").isObject()) {
+                    // A gene page says how to go on with its counts.
+                    String more = advice.advice(payload, truncation.path("cuts"));
+                    tail.append(more.isEmpty() ? "" : more + " ");
+                }
             }
-            tail.append(returnedPart(payload, cut)).append(" is in structuredContent; if you cannot see it, say so and do not guess drugs, genes or other details. ");
+            tail.append(returnedPart(payload, cut)).append(" is in structuredContent; if you cannot see it, say so and do not guess drugs or other details. ");
         }
         tail.append(McpProvenance.DISCLAIMER);
 
         if (!omitted && payload.path("query").isObject()) {
             String head = problem + annotationSubject(payload.get("query"));
-            String facts = joinWithin(annotationFacts(payload), MAX_TEXT_BYTES - McpText.utf8Length(head) - McpText.utf8Length(tail.toString()) - 2);
+            String facts = joinWithin(annotationFacts(payload, advice), MAX_TEXT_BYTES - McpText.utf8Length(head) - McpText.utf8Length(tail.toString()) - 2);
             String text = head + (facts.isEmpty() ? "annotation returned" : facts) + ". " + tail;
             String summary = textOf(payload, "variantSummary");
             // Shortened on its own, so it never takes space from what comes before it.
@@ -218,25 +229,6 @@ final class McpToolResult {
         return McpCompaction.DETAIL_COMPACT.equals(textOf(payload, "detail")) ? "The compact summary" : "The complete result";
     }
 
-    /** How to get what the size limit cut from an annotation; empty when nothing in the request would help. */
-    private static String sizeLimitAdvice(JsonNode payload) {
-        if (!payload.path("query").isObject()) {
-            return "";
-        }
-        Iterator<String> cuts = payload.path(McpResultCap.FIELD).path("cuts").fieldNames();
-        while (cuts.hasNext()) {
-            String path = cuts.next();
-            if (path.startsWith("/treatments") || path.startsWith("/diagnosticImplications") || path.startsWith("/prognosticImplications")) {
-                return "To see more, " + (McpCompaction.DETAIL_FULL.equals(textOf(payload, "detail")) ? "use detail=compact or " : "") + narrower(payload) + ". ";
-            }
-        }
-        return "";
-    }
-
-    private static String narrower(JsonNode payload) {
-        return textOf(payload.path("query"), "tumorType").isEmpty() ? "pass a tumor type" : "filter by evidenceType if the tool has it";
-    }
-
     private static boolean isGenePage(JsonNode payload) {
         return payload.path("genes").isArray() && payload.path("total").isInt();
     }
@@ -251,7 +243,7 @@ final class McpToolResult {
     }
 
     /** What the text says about an annotation, most important first. */
-    private static List<String> annotationFacts(JsonNode payload) {
+    private static List<String> annotationFacts(JsonNode payload, McpCutAdvice advice) {
         List<String> facts = new ArrayList<>();
         boolean invalid = hasErrors(payload);
         boolean variantExists = payload.path("variantExist").asBoolean(false);
@@ -283,7 +275,7 @@ final class McpToolResult {
         } else if (payload.path("variantExist").isBoolean() && !payload.path("variantExist").asBoolean()) {
             facts.add("no OncoKB entry for this exact variant");
         }
-        addTreatments(facts, payload);
+        addTreatments(facts, payload, advice);
         addDiagnosticAndPrognostic(facts, payload);
         addFact(facts, payload, "highestDiagnosticImplicationLevel", "highest diagnostic level", "");
         addFact(facts, payload, "highestPrognosticImplicationLevel", "highest prognostic level", "");
@@ -299,7 +291,7 @@ final class McpToolResult {
         return facts;
     }
 
-    private static void addTreatments(List<String> facts, JsonNode payload) {
+    private static void addTreatments(List<String> facts, JsonNode payload, McpCutAdvice advice) {
         JsonNode treatments = payload.path("treatments");
         if (payload.path("treatmentsTotal").isInt()) {
             String fact = rows(payload.get("treatmentsTotal").asInt(), "therapeutic")
@@ -307,7 +299,7 @@ final class McpToolResult {
                 + payload.path("resistanceTreatmentsTotal").asInt() + " resistance)";
             if (payload.path("treatmentsTruncated").asBoolean(false)) {
                 int returned = payload.path("treatmentsReturned").asInt();
-                fact += ", " + returned + " returned" + (returned > 0 ? ", highest level first (" : " (") + treatmentCutCause(payload) + ")";
+                fact += ", " + returned + " returned" + (returned > 0 ? ", highest level first (" : " (") + treatmentCutCause(payload, advice) + ")";
             }
             facts.add(fact);
         } else if (treatments.isArray()) {
@@ -325,7 +317,7 @@ final class McpToolResult {
     }
 
     /** Which limit left out treatments of a compact result, and what helps against that limit. */
-    private static String treatmentCutCause(JsonNode payload) {
+    private static String treatmentCutCause(JsonNode payload, McpCutAdvice advice) {
         // Before the size limit applied, treatmentLimit had let through this many.
         int allowed = originalCount(payload, "treatments");
         boolean limited = allowed < payload.path("treatmentsTotal").asInt();
@@ -337,8 +329,11 @@ final class McpToolResult {
             // Something else was cut to fit, so there is no room for more rows either.
             return "limited by treatmentLimit " + allowed;
         }
-        return allowed < McpCompaction.MAX_TREATMENT_LIMIT ? "limited by treatmentLimit; raise it for more"
-            : "treatmentLimit is at its maximum; to see others, " + narrower(payload);
+        if (allowed < McpCompaction.MAX_TREATMENT_LIMIT) {
+            return "limited by treatmentLimit; raise it for more";
+        }
+        String narrower = advice.narrowTreatments(payload);
+        return "treatmentLimit is at its maximum" + (narrower.isEmpty() ? "" : "; to see others, " + narrower);
     }
 
     private static void addDiagnosticAndPrognostic(List<String> facts, JsonNode payload) {

@@ -281,7 +281,7 @@ final class McpCompaction {
                     payload.put("suggestedLimit", returned);
                 } else if (hasMore) {
                     payload.put("recovery", "Not even one gene at this offset fits the result size limit, so no nextOffset is given. "
-                        + "Retry with includeEvidence=false, or filter to the genes you need with hugoSymbols.");
+                        + (payload.path("evidenceIncluded").asBoolean(false) ? "Retry with includeEvidence=false, or filter" : "Filter") + " to the genes you need with hugoSymbols.");
                 }
             }
         }

@@ -163,7 +163,7 @@ public class McpCompactionTest {
         assertTrue(cut.get("treatmentsTruncated").asBoolean());
         assertEquals(50, cut.get("treatmentsTotal").asInt());
         assertEquals(kept, cut.at("/truncation/cuts/~1treatments/returnedCount").asInt());
-        String text = McpToolResult.summarize(cut);
+        String text = McpToolResult.summarize(cut, new McpCutAdvice(false));
         assertTrue(text, text.contains(kept + " returned"));
     }
 
@@ -220,7 +220,7 @@ public class McpCompactionTest {
         assertNull("no nextOffset, so a client cannot loop on offset 0", page.get("nextOffset"));
         assertNull(page.get("suggestedLimit"));
         assertTrue(page.get("recovery").asText().contains("includeEvidence=false"));
-        String text = McpToolResult.summarize(page);
+        String text = McpToolResult.summarize(page, new McpCutAdvice(false));
         assertTrue(text, text.contains("see recovery"));
     }
 
@@ -267,6 +267,37 @@ public class McpCompactionTest {
         assertTrue(cut.at("/truncation/message").asText().contains("omittedProvenanceLinks"));
         assertEquals(McpProvenance.DISCLAIMER, cut.at("/provenance/disclaimer").asText());
         assertEquals("v1", cut.at("/provenance/dataVersion").asText());
+    }
+
+    /**
+     * A long fusion name is in the query, the error and the alteration link. The link alone nearly
+     * fills the smallest cap, and must give way to the error, whatever the length.
+     */
+    @Test
+    public void fallbackNeverDropsValidationErrorsForLinks() throws Exception {
+        String reason = " does not follow HGNC fusion nomenclature. Use :: to separate fusion gene partners, as HGNC gene symbols may contain hyphens.";
+        int omitted = 0;
+        for (int length = 1000; length <= 3500; length += 10) {
+            String name = repeat('A', length) + "-B-C Fusion";
+            ObjectNode body = mapper.createObjectNode();
+            body.putObject("query").put("hugoSymbol", "BRAF").put("entrezGeneId", 673).put("alteration", name).put("referenceGenome", "GRCh37");
+            body.put("geneExist", true).put("variantExist", false).put("oncogenic", "Unknown").put("dataVersion", "v4.25");
+            body.putArray("errors").addObject().put("type", "AMBIGUOUS_FUSION_SEPARATOR").put("message", name + reason);
+            body.putArray("treatments");
+            Map<String, String> links = new LinkedHashMap<>();
+            links.put("gene", "https://www.oncokb.org/gene/BRAF/somatic");
+            links.put("alteration", "https://www.oncokb.org/gene/BRAF/somatic/" + repeat('A', length) + "-B-C%20Fusion");
+            for (ObjectNode payload : Arrays.asList(McpCompaction.compactAnnotation(body, 5), McpCompaction.fullAnnotation(body))) {
+                ObjectNode cut = McpResultCap.apply(mapper, McpProvenance.apply(McpProvenance.withLinks(payload, links), "v4.25"),
+                    McpResultCap.MIN_PAYLOAD_BYTES, McpCompaction::reconcile);
+                assertTrue(McpResultCap.size(mapper, cut) <= McpResultCap.MIN_PAYLOAD_BYTES);
+                assertEquals(length + " A", "AMBIGUOUS_FUSION_SEPARATOR", cut.at("/errors/0/type").asText());
+                assertTrue(length + " A: " + cut.at("/errors/0/message"), cut.at("/errors/0/message").asText().endsWith(reason));
+                assertEquals("https://www.oncokb.org/gene/BRAF/somatic", cut.at("/provenance/oncokbLinks/gene").asText());
+                omitted += cut.has("query") ? 0 : 1;
+            }
+        }
+        assertTrue("the fallback was reached", omitted > 0);
     }
 
     @Test

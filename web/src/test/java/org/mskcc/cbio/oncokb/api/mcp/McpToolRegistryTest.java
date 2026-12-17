@@ -12,6 +12,7 @@ import org.mskcc.cbio.oncokb.model.GeneType;
 import org.mskcc.cbio.oncokb.model.GermlineIndicatorQueryResp;
 import org.mskcc.cbio.oncokb.model.IndicatorQueryTreatment;
 import org.mskcc.cbio.oncokb.model.LevelOfEvidence;
+import org.mskcc.cbio.oncokb.apiModels.Implication;
 import org.mskcc.cbio.oncokb.model.Query;
 import org.mskcc.cbio.oncokb.model.SomaticIndicatorQueryResp;
 import org.mskcc.cbio.oncokb.model.ValidationErrorType;
@@ -401,6 +402,56 @@ public class McpToolRegistryTest {
                 }
                 assertFalse(name + text, text.contains("no OncoKB entry") || text.contains("gene not found"));
             }
+        }
+    }
+
+    @Test
+    public void cutAdviceNamesOnlyWhatTheToolHasAndTheCallLeftUnused() throws Exception {
+        SomaticIndicatorQueryResp response = new ObjenesisStd().newInstance(SomaticIndicatorQueryResp.class);
+        response.setQuery(new Query());
+        response.setGeneExist(false);
+        List<Implication> implications = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            Implication implication = new Implication();
+            implication.setLevelOfEvidence(LevelOfEvidence.LEVEL_Dx1);
+            implication.setDescription(repeat('d', 1000));
+            implications.add(implication);
+        }
+        response.setDiagnosticImplications(implications);
+        registry.somaticAnnotationService = (SomaticAnnotationService) Enhancer.create(SomaticAnnotationService.class, (FixedValue) () -> response);
+
+        String keepFull = "For more diagnostic rows, keep detail=full and ";
+        assertCutAdvice("annotate_mutations_byProteinChange", "{\"detail\":\"full\"}", keepFull + "pass a tumor type.");
+        ReflectionTestUtils.setField(response.getQuery(), "tumorType", "MEL");
+        assertCutAdvice("annotate_mutations_byProteinChange", "{\"detail\":\"full\"}", keepFull + "set evidenceType=DIAGNOSTIC_IMPLICATION.");
+        assertCutAdvice("annotate_mutations_byProteinChange", "{\"detail\":\"full\",\"evidenceType\":\"DIAGNOSTIC_IMPLICATION\"}", "");
+        assertCutAdvice("annotate_mutations_byHGVSc", "{\"detail\":\"full\",\"hgvsc\":\"EGFR:c.2369C>T\"}", "");
+    }
+
+    private void assertCutAdvice(String tool, String arguments, String expected) throws Exception {
+        JsonNode result = call(tool, arguments);
+        String message = result.at("/structuredContent/truncation/message").asText();
+        String text = result.at("/content/0/text").asText();
+        assertTrue(message, message.endsWith("describe what is left." + (expected.isEmpty() ? "" : " " + expected)));
+        assertTrue(text, text.contains("see truncation.cuts. " + (expected.isEmpty() ? "" : expected + " ") + "Only the returned portion"));
+        assertFalse(text, text.contains("detail=compact"));
+    }
+
+    @Test
+    public void callerTextInTheSummaryHasNoControlCharacters() throws Exception {
+        for (String detail : new String[]{"compact", "full"}) {
+            JsonNode result = call("annotate_mutations_byProteinChange",
+                "{\"hugoSymbol\":\"BRAF\",\"alteration\":\"AAA-BBB-\\n\\u202eCCC Fusion\",\"detail\":\"" + detail + "\"}");
+            String text = result.at("/content/0/text").asText();
+            assertTrue(text, text.startsWith("BRAF AAA-BBB-??CCC Fusion: "));
+            assertEquals("AAA-BBB-\n\u202eCCC Fusion", result.at("/structuredContent/query/alteration").asText());
+        }
+        String long1 = repeat('m', 500) + "\\n";
+        for (JsonNode response : Arrays.asList(rpc("no\\n\\u202e" + long1, null), rpc("prompts/get", "{\"name\":\"x\\n" + long1 + "\"}"),
+            rpc("prompts/get", "{\"name\":\"oncokb_overview\",\"arguments\":{\"a\\n" + long1 + "\":\"b\"}}"))) {
+            String message = response.at("/error/message").asText();
+            assertTrue(message, message.contains("?") && !message.contains("\n") && !message.contains("\u202e"));
+            assertTrue("bounded", message.length() < 200);
         }
     }
 

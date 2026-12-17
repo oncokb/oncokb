@@ -281,7 +281,7 @@ public class McpController {
             case "prompts/get":
                 return getPrompt(id, params);
             default:
-                return JsonRpc.error(mapper, id, JsonRpc.METHOD_NOT_FOUND, "Method not found: " + method);
+                return JsonRpc.error(mapper, id, JsonRpc.METHOD_NOT_FOUND, "Method not found: " + McpText.echo(method));
         }
     }
 
@@ -367,14 +367,14 @@ public class McpController {
             Object value = tool.handler.call(arguments);
             result = value instanceof McpToolResult.Markdown
                 ? McpToolResult.markdown(mapper, (McpToolResult.Markdown) value, maxResultBytes)
-                : McpToolResult.success(mapper, shapeResult(value), maxResultBytes);
+                : success(value, McpCutAdvice.forCall(tool, arguments));
             LOG.info("MCP tools/call {} succeeded in {} ms", tool.name, System.currentTimeMillis() - start);
         } catch (McpToolException | ApiHttpErrorException e) {
             // Bad arguments, or a 4xx-style validation error from the shared REST service code. MCP
             // reports input validation failures as tool execution errors so the model can correct
             // itself, not as JSON-RPC protocol errors.
             result = errorResult(McpToolResult.ERROR_INVALID_REQUEST, e.getMessage());
-            LOG.warn("MCP tools/call {} returned a tool error in {} ms: {}", tool.name, System.currentTimeMillis() - start, e.getMessage());
+            LOG.warn("MCP tools/call {} returned a tool error in {} ms: {}", tool.name, System.currentTimeMillis() - start, McpText.clean(String.valueOf(e.getMessage())));
         } catch (Exception e) {
             result = errorResult(McpToolResult.ERROR_INTERNAL, "OncoKB failed to process this request. Please try again later.");
             LOG.error("MCP tools/call {} failed in {} ms", tool.name, System.currentTimeMillis() - start, e);
@@ -382,12 +382,16 @@ public class McpController {
         return JsonRpc.result(mapper, id, result);
     }
 
+    private ObjectNode success(Object value, McpCutAdvice advice) throws Exception {
+        return McpToolResult.success(mapper, shapeResult(value, advice), maxResultBytes, advice);
+    }
+
     /**
      * Turns a handler's return value into the payload sent to the client: always a JSON object
      * (any other value is wrapped as {@code {"result": value}}), with provenance (see
      * {@link McpProvenance}), cut to the result size cap (see {@link McpResultCap}).
      */
-    private ObjectNode shapeResult(Object value) throws Exception {
+    private ObjectNode shapeResult(Object value, McpCutAdvice advice) throws Exception {
         JsonNode tree = mapper.valueToTree(value);
         ObjectNode payload;
         if (tree != null && tree.isObject()) {
@@ -397,7 +401,7 @@ public class McpController {
             payload.set("result", tree == null ? mapper.nullNode() : tree);
         }
         McpProvenance.apply(payload, toolRegistry.currentDataVersion());
-        return McpResultCap.apply(mapper, payload, maxResultBytes - McpToolResult.TEXT_RESERVE_BYTES, McpCompaction::reconcile);
+        return McpResultCap.apply(mapper, payload, maxResultBytes - McpToolResult.TEXT_RESERVE_BYTES, advice);
     }
 
     private ObjectNode errorProvenance() {
@@ -414,7 +418,7 @@ public class McpController {
         } catch (Exception | LinkageError e) {
             ObjectNode result = mapper.createObjectNode();
             result.putArray("content").addObject().put("type", "text")
-                .put("text", McpText.truncateUtf8(message == null ? "" : message, McpToolResult.MAX_TEXT_BYTES, McpText.ELLIPSIS));
+                .put("text", McpText.truncateUtf8(message == null ? "" : McpText.clean(message), McpToolResult.MAX_TEXT_BYTES, McpText.ELLIPSIS));
             result.put("isError", true);
             return result;
         }
@@ -486,7 +490,7 @@ public class McpController {
         String name = nameNode.asText();
         McpPromptRegistry.Prompt prompt = promptRegistry.getPrompt(name);
         if (prompt == null) {
-            return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Unknown prompt: " + name);
+            return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS, "Unknown prompt: " + McpText.echo(name));
         }
 
         JsonNode argumentsNode = params.get("arguments");
@@ -500,7 +504,7 @@ public class McpController {
                 Map.Entry<String, JsonNode> field = fields.next();
                 if (!prompt.hasArgument(field.getKey())) {
                     return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS,
-                        "Unknown argument '" + field.getKey() + "' for prompt '" + name + "'.");
+                        "Unknown argument '" + McpText.echo(field.getKey()) + "' for prompt '" + name + "'.");
                 }
                 if (!field.getValue().isTextual()) {
                     return JsonRpc.error(mapper, id, JsonRpc.INVALID_PARAMS,
@@ -605,7 +609,7 @@ public class McpController {
             return null;
         }
         String reason = values.size() > 1 || requested.indexOf(',') >= 0 ? "Multiple " + PROTOCOL_VERSION_HEADER + " values" : "Unsupported " + PROTOCOL_VERSION_HEADER;
-        ObjectNode error = JsonRpc.error(mapper, errorId, JsonRpc.INVALID_REQUEST, reason + ": " + requested);
+        ObjectNode error = JsonRpc.error(mapper, errorId, JsonRpc.INVALID_REQUEST, reason + ": " + McpText.echo(requested));
         ObjectNode data = ((ObjectNode) error.get("error")).putObject("data");
         data.putArray("supported").add(PROTOCOL_VERSION);
         data.put("requested", requested);

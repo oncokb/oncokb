@@ -130,7 +130,7 @@ public class McpResultCapWorstCaseTest {
         assertTrue("deterministic", Arrays.equals(json, again));
 
         // The text a client may see on its own says so too.
-        String text = McpToolResult.success(mapper, cut, cap + McpToolResult.TEXT_RESERVE_BYTES).at("/content/0/text").asText();
+        String text = McpToolResult.success(mapper, cut, cap + McpToolResult.TEXT_RESERVE_BYTES, new McpCutAdvice(true)).at("/content/0/text").asText();
         assertTrue(text, text.contains("size limit"));
         return cut;
     }

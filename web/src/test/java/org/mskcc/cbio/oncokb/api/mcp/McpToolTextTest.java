@@ -157,7 +157,8 @@ public class McpToolTextTest {
         ObjectNode cut = compact(45, 50, null, McpResultCap.MIN_PAYLOAD_BYTES);
         text = text(cut);
         assertTrue(text, text.contains(cut.get("treatments").size() + " returned, highest level first (cut by the size limit; raising treatmentLimit will not help)"));
-        assertTrue(text, text.contains("To see more, pass a tumor type."));
+        assertTrue(text, text.contains("For more therapeutic rows, pass a tumor type."));
+        assertFalse("already compact", text.contains("detail=compact"));
         assertOnlyPortion(text);
 
         // The size cap cut something other than the rows treatmentLimit let through.
@@ -181,8 +182,7 @@ public class McpToolTextTest {
         String text = text(full.deepCopy());
         assertTrue(text, text.contains("The complete result is in structuredContent"));
         text = text(McpResultCap.apply(mapper, full, McpResultCap.MIN_PAYLOAD_BYTES, McpCompaction::reconcile));
-        assertTrue(text, text.contains("To see more, use detail=compact or pass a tumor type."));
-        assertFalse(text, text.contains("treatmentLimit"));
+        assertTrue(text, text.contains("For more therapeutic rows, use detail=compact with treatmentLimit=50 or pass a tumor type."));
         assertOnlyPortion(text);
 
         full = McpProvenance.apply(McpCompaction.fullAnnotation(body(0, 300)), "v9.9");
@@ -190,6 +190,91 @@ public class McpToolTextTest {
         text = text(cut);
         assertTrue(text, text.contains("300 diagnostic and 3 prognostic evidence rows, only " + cut.get("diagnosticImplications").size() + " and 3 returned"));
         assertOnlyPortion(text);
+    }
+
+    /** Every mix of cut arrays: compact returns no diagnostic or prognostic rows, so it is never the advice for those. */
+    @Test
+    public void adviceFollowsTheArraysThatWereCutAndTheUnusedArguments() throws Exception {
+        String compact = "For more therapeutic rows, use detail=compact with treatmentLimit=50";
+        // No tumor type yet: that is what narrows every kind.
+        assertAdvice(40, 0, 0, null, true, compact + " or pass a tumor type.");
+        assertAdvice(0, 300, 0, null, true, "For more diagnostic rows, keep detail=full and pass a tumor type.");
+        assertAdvice(0, 0, 300, null, true, "For more prognostic rows, keep detail=full and pass a tumor type.");
+        assertAdvice(0, 150, 150, null, true, "For more diagnostic and prognostic rows, keep detail=full and pass a tumor type.");
+        assertAdvice(40, 60, 60, null, true, compact + " or pass a tumor type. For more diagnostic and prognostic rows, keep detail=full and pass a tumor type.");
+        // Tumor type given: evidenceType is left, for the tools that have it.
+        assertAdvice(40, 0, 0, "MEL", true, compact + " or filter by evidenceType.");
+        assertAdvice(0, 300, 0, "MEL", true, "For more diagnostic rows, keep detail=full and set evidenceType=DIAGNOSTIC_IMPLICATION.");
+        assertAdvice(0, 150, 150, "MEL", true,
+            "For more diagnostic and prognostic rows, keep detail=full and set evidenceType=DIAGNOSTIC_IMPLICATION or PROGNOSTIC_IMPLICATION.");
+        // Neither is left.
+        assertAdvice(40, 0, 0, "MEL", false, compact + ".");
+        assertAdvice(0, 300, 0, "MEL", false, "");
+        assertAdvice(40, 60, 60, "MEL", false, compact + ".");
+        // More rows already returned than compact could.
+        String text = text(McpResultCap.apply(mapper, McpProvenance.apply(McpCompaction.fullAnnotation(body(900, 0)), "v9.9"), 20_000, NO_FILTER), NO_FILTER);
+        assertFalse(text, text.contains("detail=compact"));
+        assertTrue(text, text.contains("For more therapeutic rows, pass a tumor type."));
+    }
+
+    /** The advice in the text and in the truncation message, for a full result with this many rows of each kind. */
+    private void assertAdvice(int treatments, int diagnostic, int prognostic, String tumorType, boolean evidenceType, String expected) throws Exception {
+        ObjectNode body = body(treatments, diagnostic);
+        ((ObjectNode) body.get("query")).put("tumorType", tumorType);
+        ArrayNode implications = body.putArray("prognosticImplications");
+        for (int i = 0; i < prognostic; i++) {
+            implications.addObject().put("levelOfEvidence", "LEVEL_Px1");
+        }
+        // Pad every row alike, so every non-empty array has to be cut.
+        for (String field : Arrays.asList("treatments", "diagnosticImplications", "prognosticImplications")) {
+            for (int i = 0; i < body.get(field).size(); i++) {
+                ((ObjectNode) body.get(field).get(i)).put("description", repeat('d', 150));
+            }
+        }
+        McpCutAdvice advice = new McpCutAdvice(evidenceType);
+        ObjectNode cut = McpResultCap.apply(mapper, McpProvenance.apply(McpCompaction.fullAnnotation(body), "v9.9"), McpResultCap.MIN_PAYLOAD_BYTES, advice);
+        assertTrue(McpResultCap.size(mapper, cut) <= McpResultCap.MIN_PAYLOAD_BYTES);
+        assertEquals(treatments > 0, cut.at("/truncation/cuts").has("/treatments"));
+        assertEquals(diagnostic > 0, cut.at("/truncation/cuts").has("/diagnosticImplications"));
+        assertEquals(prognostic > 0, cut.at("/truncation/cuts").has("/prognosticImplications"));
+        String message = cut.at("/truncation/message").asText();
+        String text = text(cut, advice);
+        assertTrue(message, message.endsWith("describe what is left." + (expected.isEmpty() ? "" : " " + expected)));
+        assertTrue(text, text.contains("see truncation.cuts. " + (expected.isEmpty() ? "" : expected + " ") + "Only the returned portion"));
+        assertTrue(text, text.endsWith(McpProvenance.DISCLAIMER) || text.contains(McpProvenance.DISCLAIMER + " "));
+    }
+
+    /** Core's messages and summaries repeat the input, which can hold line breaks and bidi controls. */
+    @Test
+    public void callerTextCannotPutControlOrFormatCharactersInTheText() throws Exception {
+        for (String bad : Arrays.asList("\n", "\r\n", "\u202e", "\u2066", "\u2069", "\u061c", "\u200b", "\u2028", "\u0007", "\ufeff")) {
+            String name = "AAA-BBB-" + bad + "CCC Fusion";
+            String reason = " does not follow HGNC fusion nomenclature. Use :: to separate fusion gene partners, as HGNC gene symbols may contain hyphens.";
+            ObjectNode invalid = invalid("AMBIGUOUS_FUSION_SEPARATOR", name + reason);
+            ((ObjectNode) invalid.get("query")).put("alteration", name).put("hugoSymbol", "BR" + bad + "AF");
+            ObjectNode valid = body(1, 0).put("variantSummary", "The " + name + " is unknown.");
+            ((ObjectNode) valid.get("query")).put("alteration", name).put("tumorType", "M" + bad + "EL").put("hgvsInfo", "x" + bad);
+            valid.put("variantExist", false);
+            for (ObjectNode body : Arrays.asList(invalid, valid)) {
+                for (ObjectNode payload : Arrays.asList(McpCompaction.compactAnnotation(body, 5), McpCompaction.fullAnnotation(body))) {
+                    String text = text(payload);
+                    assertClean(text);
+                    assertTrue(text, text.contains("AAA-BBB-" + bad.replaceAll("(?s).", "?") + "CCC Fusion"));
+                    assertTrue(text, body == valid || text.contains(reason));
+                    assertEquals("the data is as REST returns it", body.get("errors"), payload.get("errors"));
+                    assertEquals(name, payload.at("/query/alteration").asText());
+                }
+            }
+        }
+        ObjectNode error = McpToolResult.error(mapper, McpToolResult.ERROR_INVALID_REQUEST, "entrezGeneId \"1\" and hugoSymbol \"A\n\u202eB\" are not the same gene.",
+            mapper.createObjectNode(), McpSettings.MIN_RESULT_BYTES);
+        assertEquals("entrezGeneId \"1\" and hugoSymbol \"A??B\" are not the same gene.", error.at("/content/0/text").asText());
+    }
+
+    private static void assertClean(String text) {
+        assertFalse(text, text.matches("(?s).*[\\u061c\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f].*"));
+        text.codePoints().forEach(c -> assertFalse(Integer.toHexString(c) + " in " + text,
+            Character.isISOControl(c) || Character.getType(c) == Character.FORMAT || c == 0x2028 || c == 0x2029));
     }
 
     @Test
@@ -209,6 +294,20 @@ public class McpToolTextTest {
         assertTrue(text, text.contains("call again with offset " + returned + " and limit " + returned));
         assertFalse(text, text.contains("tumor type"));
         assertOnlyPortion(text);
+
+        // One gene that cannot fit: no page to go to, and no advice to turn off evidence that is off.
+        ArrayNode huge = mapper.createArrayNode();
+        ObjectNode gene = huge.addObject();
+        for (int i = 0; i < 600; i++) {
+            gene.put("field" + i, i);
+        }
+        huge.addObject().put("hugoSymbol", "B");
+        for (boolean evidence : new boolean[]{true, false}) {
+            page = McpCompaction.pageGenes(huge, new McpCompaction.GenePage(null, null, 1, null, evidence), g -> false);
+            cut = McpResultCap.apply(mapper, McpProvenance.apply(page, "v9.9"), McpResultCap.MIN_PAYLOAD_BYTES, NO_FILTER);
+            assertEquals(evidence, cut.get("recovery").asText().contains("includeEvidence=false"));
+            assertFalse(cut.at("/truncation/message").asText().contains("nextOffset"));
+        }
     }
 
     private static void assertOnlyPortion(String text) {
@@ -257,7 +356,7 @@ public class McpToolTextTest {
             query.put("tumorType", tumorType);
             ObjectNode cut = McpResultCap.apply(mapper, McpProvenance.apply(McpCompaction.compactAnnotation(body, 50), "v9.9"),
                 McpResultCap.MIN_PAYLOAD_BYTES, McpCompaction::reconcile);
-            ObjectNode result = McpToolResult.success(mapper, cut, McpSettings.MIN_RESULT_BYTES);
+            ObjectNode result = McpToolResult.success(mapper, cut, McpSettings.MIN_RESULT_BYTES, NO_FILTER);
             assertTrue(McpResultCap.size(mapper, result) <= McpSettings.MIN_RESULT_BYTES);
             String text = result.at("/content/0/text").asText();
             assertTrue(McpText.utf8Length(text) <= McpToolResult.MAX_TEXT_BYTES);
@@ -294,11 +393,17 @@ public class McpToolTextTest {
         assertTrue(result.at("/content/0/text").asText().endsWith("The full guide is the resource oncokb://guides/t.]"));
     }
 
+    private static final McpCutAdvice NO_FILTER = new McpCutAdvice(false);
+
     private String text(ObjectNode payload) {
+        return text(payload, NO_FILTER);
+    }
+
+    private String text(ObjectNode payload, McpCutAdvice advice) {
         if (!payload.has(McpProvenance.FIELD)) {
             McpProvenance.apply(payload, "v9.9");
         }
-        return McpToolResult.summarize(payload);
+        return McpToolResult.summarize(payload, advice);
     }
 
     /** A somatic REST body with one resistance row in every three treatments, and no tumor type. */
