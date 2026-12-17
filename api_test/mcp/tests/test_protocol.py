@@ -249,7 +249,7 @@ def test_compact_text_is_safe_without_structured_content(sdk, record):
     assert "30 therapeutic evidence rows, only the first 13 returned" in text
     assert "no tumor type given" in text and "cut to fit the size limit" in text
     assert "Only the returned portion is in structuredContent" in text and "complete result" not in text
-    assert "use detail=compact or pass a tumor type" in text and "treatmentLimit" not in text
+    assert "For more therapeutic rows, use detail=compact with treatmentLimit=50 or pass a tumor type." in text
 
 
 def test_text_names_treatment_limit_as_the_cause(sdk, record):
@@ -257,6 +257,16 @@ def test_text_names_treatment_limit_as_the_cause(sdk, record):
                          {"hugoSymbol": "BRAF", "alteration": "V600E"}).content[0].text
     assert "5 returned, highest level first (limited by treatmentLimit; raise it for more)" in text
     assert "size limit" not in text and "complete result" not in text
+
+
+@pytest.mark.parametrize("detail", ["compact", "full"])
+@pytest.mark.parametrize("bad", ["\n", "\u202e"])
+def test_caller_text_is_sanitized_in_the_summary_only(sdk, record, bad, detail):
+    # The text replaces control and format characters; structuredContent holds the value as data.
+    name = f"AAA-BBB-{bad}CCC Fusion"
+    result = sdk.call_tool("annotate_mutations_byProteinChange", {"hugoSymbol": "BRAF", "alteration": name, "detail": detail})
+    assert bad not in result.content[0].text and "AAA-BBB-?CCC Fusion" in result.content[0].text
+    assert result.structuredContent["query"]["alteration"] == name
 
 
 @pytest.mark.parametrize("detail", ["compact", "full"])

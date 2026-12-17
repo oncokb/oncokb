@@ -144,7 +144,9 @@ curated gene evidence opt-in; the REST `errors` list is kept, and never cut away
 research-use disclaimer). The data is in `structuredContent`; the text content is a summary of at most
 930 bytes that is safe to read on its own (validation errors first, calls, levels, row counts, what is
 resistance, what was cut and by which limit)
-but does not list the evidence rows, so a client should forward `structuredContent` to the model.
+but does not list the evidence rows. Control and format characters (line breaks, bidi controls) from the
+caller's input are replaced by `?` in the text and in error messages; `structuredContent` is data and keeps
+every value, `errors` messages included, exactly as REST returns it. A client should forward `structuredContent` to the model.
 
 Run the MCP tests without a database using:
 
