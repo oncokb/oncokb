@@ -1,0 +1,4 @@
+.venv
+reports
+.pytest_cache
+__pycache__

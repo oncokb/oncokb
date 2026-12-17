@@ -1,0 +1,41 @@
+name: MCP Benchmark
+
+# Layers A (MCP protocol/transport + gold cases) and B (MCP vs REST parity) against the enterprise
+# WAR built from this commit and the public v7.1 demo dump. Needs no secrets, so it also runs on
+# fork pull requests.
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  mcp-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'adopt'
+          java-version: '8'
+          cache: maven
+
+      - name: Package enterprise WAR
+        run: mvn -ntp package -P enterprise -DskipTests=true
+
+      - name: Run MCP benchmark (layers A + B)
+        run: SKIP_BUILD=1 ./api_test/mcp/run.sh
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcp-benchmark-reports
+          path: api_test/mcp/reports
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Tear down
+        if: always()
+        run: docker compose -f api_test/mcp/docker-compose.yaml --profile runner down -v --remove-orphans || true
