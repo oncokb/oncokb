@@ -15,6 +15,7 @@ public class SomaticVariantAnnotation extends SomaticIndicatorQueryResp {
     private AlternativeOncoKbVariant alternativeOncoKbVariant;
 
     private Alteration alteration;
+    private String otherRefgenomeAlteration;
 
     private Boolean VUE = false;
     private VariantValidation variantValidation;
@@ -100,6 +101,18 @@ public class SomaticVariantAnnotation extends SomaticIndicatorQueryResp {
 
     public void setAlteration(Alteration alteration) {
         this.alteration = alteration;
+    }
+
+    /**
+     * The name of the same variant on the other reference genome, when it is curated under a different
+     * name there (e.g. MYD88 L265P on GRCh37 is L252P on GRCh38). Null otherwise.
+     */
+    public String getOtherRefgenomeAlteration() {
+        return otherRefgenomeAlteration;
+    }
+
+    public void setOtherRefgenomeAlteration(String otherRefgenomeAlteration) {
+        this.otherRefgenomeAlteration = otherRefgenomeAlteration;
     }
 
     public CancerHotspot getCancerHotspot() {

@@ -86,6 +86,10 @@ public class PrivateUtilsApiController implements PrivateUtilsApi {
 
         if (geneNumbers.size() == 1) {
             geneNumber = geneNumbers.iterator().next();
+            // The gene page needs refgenome_variant_mismatch, which the public Gene leaves out.
+            if (geneNumber.getGene() != null) {
+                geneNumber.setGene(new PrivateGene(geneNumber.getGene()));
+            }
         } else {
             status = HttpStatus.NO_CONTENT;
         }
@@ -559,6 +563,7 @@ public class PrivateUtilsApiController implements PrivateUtilsApi {
 
         SomaticVariantAnnotation annotation = new SomaticVariantAnnotation(indicatorQueryResp);
         annotation.setAlteration(alterationModel);
+        annotation.setOtherRefgenomeAlteration(getOtherRefgenomeAlterationName(gene, matchedRG, alterationModel, query, false));
         AlternativeOncoKbVariant alternativeOncoKbVariant = AlterationUtils.getAlternativeVariantForQuery(indicatorQueryResp);
         annotation.setAlternativeOncoKbVariant(alternativeOncoKbVariant);
 
@@ -667,6 +672,19 @@ public class PrivateUtilsApiController implements PrivateUtilsApi {
         return new ResponseEntity<>(annotation, HttpStatus.OK);
     }
 
+    // The name of the queried variant's partner on the other reference genome (e.g. L252P for MYD88 L265P
+    // on GRCh37), when the curated alteration has one. An HGVSg or genomic change query resolves no
+    // alteration model up front, so the curated alteration is looked up from the resolved query.
+    // Somatic and germline alterations are separate rows, and either can have a partner.
+    private String getOtherRefgenomeAlterationName(Gene gene, ReferenceGenome referenceGenome, Alteration alterationModel, Query query, boolean isGermline) {
+        Alteration curated = alterationModel;
+        if ((curated == null || curated.getId() == null) && gene != null && query != null && !StringUtils.isNullOrEmpty(query.getAlteration())) {
+            curated = AlterationUtils.findAlteration(gene, referenceGenome, query.getAlteration(), isGermline);
+        }
+        Alteration partner = AlterationUtils.findOtherRefgenomeAlteration(curated);
+        return partner == null ? null : partner.getAlteration();
+    }
+
     // What OncoKB made of the queried fusion name: INVALID when the name has more than one hyphen and
     // no single split turns it into two known genes, in which case nothing was annotated for the
     // variant and the caller is told to use "::".
@@ -773,6 +791,7 @@ public class PrivateUtilsApiController implements PrivateUtilsApi {
             indicatorQueryResp.setVariantSummary(SummaryUtils.websiteGermlineVariantSummary(gene, matchedAlt));
         }
         GermlineVariantAnnotation annotation = new GermlineVariantAnnotation(indicatorQueryResp);
+        annotation.setOtherRefgenomeAlteration(getOtherRefgenomeAlterationName(gene, matchedRG, alterationModel, query, true));
         EvidenceQueryRes response = responses.iterator().next();
 
         for (TumorType uniqueTumorType : response.getEvidences().stream().filter(evidence -> !evidence.getCancerTypes().isEmpty()).map(evidence -> evidence.getCancerTypes()).flatMap(Collection::stream).collect(Collectors.toSet())) {

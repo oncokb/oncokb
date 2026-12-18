@@ -103,6 +103,12 @@ public class Alteration implements java.io.Serializable {
     @Column(name = "for_germline")
     private Boolean forGermline = false;
 
+    // Id of the partner alteration on the other reference genome when the variant is named differently
+    // there (e.g. MYD88 L265P on GRCh37 and L252P on GRCh38 point at each other). Null otherwise.
+    @JsonIgnore
+    @Column(name = "associated_other_refgenome_alteration_id")
+    private Integer associatedOtherRefgenomeAlterationId;
+
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "alteration_reference_genome", joinColumns = @JoinColumn(name = "alteration_id", nullable = false))
     @Column(length = 10, name = "reference_genome")
@@ -241,6 +247,14 @@ public class Alteration implements java.io.Serializable {
 
     public void setReferenceGenomes(Set<ReferenceGenome> referenceGenomes) {
         this.referenceGenomes = referenceGenomes;
+    }
+
+    public Integer getAssociatedOtherRefgenomeAlterationId() {
+        return associatedOtherRefgenomeAlterationId;
+    }
+
+    public void setAssociatedOtherRefgenomeAlterationId(Integer associatedOtherRefgenomeAlterationId) {
+        this.associatedOtherRefgenomeAlterationId = associatedOtherRefgenomeAlterationId;
     }
 
     @Override

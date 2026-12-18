@@ -7,6 +7,7 @@ import java.util.List;
 
 public class GermlineVariantAnnotation extends GermlineIndicatorQueryResp {
     private List<VariantAnnotationTumorType> tumorTypes = new ArrayList<>();
+    private String otherRefgenomeAlteration;
 
     public GermlineVariantAnnotation() {
         super();
@@ -35,6 +36,18 @@ public class GermlineVariantAnnotation extends GermlineIndicatorQueryResp {
         this.setGenomicIndicators(indicatorQueryResp.getGenomicIndicators());
         this.setPenetrance(indicatorQueryResp.getPenetrance());
         this.setPathogenic(indicatorQueryResp.getPathogenic());
+    }
+
+    /**
+     * The name of the same variant on the other reference genome, when it is curated under a different
+     * name there. Null otherwise.
+     */
+    public String getOtherRefgenomeAlteration() {
+        return otherRefgenomeAlteration;
+    }
+
+    public void setOtherRefgenomeAlteration(String otherRefgenomeAlteration) {
+        this.otherRefgenomeAlteration = otherRefgenomeAlteration;
     }
 
     public List<VariantAnnotationTumorType> getTumorTypes() {

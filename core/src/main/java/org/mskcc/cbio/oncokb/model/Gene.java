@@ -2,6 +2,7 @@ package org.mskcc.cbio.oncokb.model;
 
 
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 
 import org.mskcc.cbio.oncokb.serializer.EntrezGeneIdConverter;
@@ -54,6 +55,13 @@ public class Gene implements Serializable {
 
     @Column(name = "grch38_ref_seq", length = 100)
     private String grch38RefSeq;
+
+    // True when at least one of the gene's alterations is paired with a different alteration on the
+    // other reference genome (see Alteration.associatedOtherRefgenomeAlterationId). Kept out of the
+    // serialized Gene, which the public APIs return; the private API exposes it through PrivateGene.
+    @JsonIgnore
+    @Column(name = "has_refgenome_variant_mismatch", nullable = false)
+    private Boolean hasRefgenomeVariantMismatch = false;
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "gene_alias", joinColumns = @JoinColumn(name = "entrez_gene_id", nullable = false))
@@ -139,6 +147,15 @@ public class Gene implements Serializable {
 
     public void setGrch38RefSeq(String grch38RefSeq) {
         this.grch38RefSeq = grch38RefSeq;
+    }
+
+    @JsonIgnore
+    public Boolean getHasRefgenomeVariantMismatch() {
+        return hasRefgenomeVariantMismatch;
+    }
+
+    public void setHasRefgenomeVariantMismatch(Boolean hasRefgenomeVariantMismatch) {
+        this.hasRefgenomeVariantMismatch = hasRefgenomeVariantMismatch;
     }
 
     public Set<Geneset> getGenesets() {

@@ -769,6 +769,23 @@ public final class AlterationUtils {
         return CacheUtils.getAlterations(gene.getEntrezGeneId(), referenceGenome);
     }
 
+    /**
+     * The alteration paired with this one on the other reference genome through
+     * alteration.associated_other_refgenome_alteration_id (e.g. MYD88 L265P on GRCh37 and L252P on
+     * GRCh38). Both rows belong to the same gene, so the gene's cached alterations are searched.
+     * Null when the alteration has no partner or the partner is not found.
+     */
+    public static Alteration findOtherRefgenomeAlteration(Alteration alteration) {
+        if (alteration == null || alteration.getGene() == null || alteration.getAssociatedOtherRefgenomeAlterationId() == null) {
+            return null;
+        }
+        Integer partnerId = alteration.getAssociatedOtherRefgenomeAlterationId();
+        return getAllAlterations(null, alteration.getGene()).stream()
+            .filter(candidate -> partnerId.equals(candidate.getId()))
+            .findFirst()
+            .orElse(null);
+    }
+
     public static List<Alteration> getAllAlterations() {
         Set<Gene> genes = CacheUtils.getAllGenes();
         List<Alteration> alterations = new ArrayList<>();

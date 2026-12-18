@@ -810,7 +810,7 @@ public class CacheUtils {
         try (Connection connection = ApplicationContextSingleton.getDataSource().getConnection()) {
             try (
                 PreparedStatement statement = connection.prepareStatement(
-                    "SELECT id, uuid, entrez_gene_id, alteration_type, consequence, alteration, protein_change, name, ref_residues, protein_start, protein_end, variant_residues, for_germline FROM alteration");
+                    "SELECT id, uuid, entrez_gene_id, alteration_type, consequence, alteration, protein_change, name, ref_residues, protein_start, protein_end, variant_residues, for_germline, associated_other_refgenome_alteration_id FROM alteration");
                 ResultSet resultSet = statement.executeQuery()
             ) {
                 while (resultSet.next()) {
@@ -832,6 +832,8 @@ public class CacheUtils {
                     alteration.setVariantResidues(resultSet.getString("variant_residues"));
                     Boolean forGermline = getNullableBoolean(resultSet, "for_germline");
                     alteration.setForGermline(Boolean.TRUE.equals(forGermline));
+                    Integer associatedOtherRefgenomeAlterationId = resultSet.getInt("associated_other_refgenome_alteration_id");
+                    alteration.setAssociatedOtherRefgenomeAlterationId(resultSet.wasNull() ? null : associatedOtherRefgenomeAlterationId);
                     alteration.setReferenceGenomes(new HashSet<>());
                     alteration.setPortalAlterations(new HashSet<>());
                     alterationsById.put(id, alteration);
@@ -901,7 +903,7 @@ public class CacheUtils {
         try (Connection connection = ApplicationContextSingleton.getDataSource().getConnection()) {
             try (
                 PreparedStatement statement = connection.prepareStatement(
-                    "SELECT entrez_gene_id, hugo_symbol, gene_type, grch37_isoform, grch37_ref_seq, grch38_isoform, grch38_ref_seq FROM gene");
+                    "SELECT entrez_gene_id, hugo_symbol, gene_type, grch37_isoform, grch37_ref_seq, grch38_isoform, grch38_ref_seq, has_refgenome_variant_mismatch FROM gene");
                 ResultSet resultSet = statement.executeQuery()
             ) {
                 while (resultSet.next()) {
@@ -914,6 +916,7 @@ public class CacheUtils {
                     gene.setGrch37RefSeq(resultSet.getString("grch37_ref_seq"));
                     gene.setGrch38Isoform(resultSet.getString("grch38_isoform"));
                     gene.setGrch38RefSeq(resultSet.getString("grch38_ref_seq"));
+                    gene.setHasRefgenomeVariantMismatch(Boolean.TRUE.equals(getNullableBoolean(resultSet, "has_refgenome_variant_mismatch")));
                     gene.setGeneAliases(new HashSet<>());
                     gene.setGenesets(new HashSet<>());
                     genesById.put(entrezGeneId, gene);
