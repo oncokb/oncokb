@@ -289,14 +289,12 @@ public class HotspotUtils {
             return Collections.emptyList();
         }
 
-        // There are few genes we cannot map to GRCh38 yet
-        Set<String> notMappedHugos = new HashSet<>();
-        notMappedHugos.add("MYD88");
-        notMappedHugos.add("TET3");
-        notMappedHugos.add("RYBP");
-        notMappedHugos.add("WT1");
-        if (notMappedHugos.contains(alteration.getGene().getHugoSymbol()) && !alteration.getReferenceGenomes().contains(ReferenceGenome.GRCh37)) {
-            return Collections.emptyList();
+        // Hotspot residues are numbered on the GRCh37 transcripts. When a variant is named differently
+        // on GRCh38 (e.g. MYD88 L252P on GRCh38 is L265P on GRCh37), match on its GRCh37 partner so
+        // both members of the pair get the same answer.
+        Alteration partner = AlterationUtils.findOtherRefgenomeAlteration(alteration);
+        if (partner != null && partner.getReferenceGenomes().contains(ReferenceGenome.GRCh37)) {
+            alteration = partner;
         }
 
         AlterationUtils.annotateAlteration(alteration, alteration.getAlteration());
