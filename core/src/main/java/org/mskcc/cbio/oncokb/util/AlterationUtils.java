@@ -769,6 +769,17 @@ public final class AlterationUtils {
         return CacheUtils.getAlterations(gene.getEntrezGeneId(), referenceGenome);
     }
 
+    public static Alteration findOtherRefgenomeAlteration(Alteration alteration) {
+        if (alteration == null || alteration.getGene() == null || alteration.getAssociatedOtherRefgenomeAlterationId() == null) {
+            return null;
+        }
+        Integer partnerId = alteration.getAssociatedOtherRefgenomeAlterationId();
+        return getAllAlterations(null, alteration.getGene()).stream()
+            .filter(candidate -> partnerId.equals(candidate.getId()))
+            .findFirst()
+            .orElse(null);
+    }
+
     public static List<Alteration> getAllAlterations() {
         Set<Gene> genes = CacheUtils.getAllGenes();
         List<Alteration> alterations = new ArrayList<>();

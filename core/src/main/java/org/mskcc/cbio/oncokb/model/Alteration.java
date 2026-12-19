@@ -103,6 +103,10 @@ public class Alteration implements java.io.Serializable {
     @Column(name = "for_germline")
     private Boolean forGermline = false;
 
+    @JsonIgnore
+    @Column(name = "associated_other_refgenome_alteration_id")
+    private Integer associatedOtherRefgenomeAlterationId;
+
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "alteration_reference_genome", joinColumns = @JoinColumn(name = "alteration_id", nullable = false))
     @Column(length = 10, name = "reference_genome")
@@ -241,6 +245,14 @@ public class Alteration implements java.io.Serializable {
 
     public void setReferenceGenomes(Set<ReferenceGenome> referenceGenomes) {
         this.referenceGenomes = referenceGenomes;
+    }
+
+    public Integer getAssociatedOtherRefgenomeAlterationId() {
+        return associatedOtherRefgenomeAlterationId;
+    }
+
+    public void setAssociatedOtherRefgenomeAlterationId(Integer associatedOtherRefgenomeAlterationId) {
+        this.associatedOtherRefgenomeAlterationId = associatedOtherRefgenomeAlterationId;
     }
 
     @Override

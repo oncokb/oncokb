@@ -559,6 +559,7 @@ public class PrivateUtilsApiController implements PrivateUtilsApi {
 
         SomaticVariantAnnotation annotation = new SomaticVariantAnnotation(indicatorQueryResp);
         annotation.setAlteration(alterationModel);
+        annotation.setOtherRefgenomeAlteration(getOtherRefgenomeAlterationName(gene, matchedRG, alterationModel, query));
         AlternativeOncoKbVariant alternativeOncoKbVariant = AlterationUtils.getAlternativeVariantForQuery(indicatorQueryResp);
         annotation.setAlternativeOncoKbVariant(alternativeOncoKbVariant);
 
@@ -665,6 +666,16 @@ public class PrivateUtilsApiController implements PrivateUtilsApi {
             annotation.getTumorTypes().add(variantAnnotationTumorType);
         }
         return new ResponseEntity<>(annotation, HttpStatus.OK);
+    }
+
+
+    private String getOtherRefgenomeAlterationName(Gene gene, ReferenceGenome referenceGenome, Alteration alterationModel, Query query) {
+        Alteration curated = alterationModel;
+        if ((curated == null || curated.getId() == null) && gene != null && query != null && !StringUtils.isNullOrEmpty(query.getAlteration())) {
+            curated = AlterationUtils.findAlteration(gene, referenceGenome, query.getAlteration(), false);
+        }
+        Alteration partner = AlterationUtils.findOtherRefgenomeAlteration(curated);
+        return partner == null ? null : partner.getAlteration();
     }
 
     // What OncoKB made of the queried fusion name: INVALID when the name has more than one hyphen and

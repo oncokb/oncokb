@@ -15,6 +15,7 @@ public class SomaticVariantAnnotation extends SomaticIndicatorQueryResp {
     private AlternativeOncoKbVariant alternativeOncoKbVariant;
 
     private Alteration alteration;
+    private String otherRefgenomeAlteration;
 
     private Boolean VUE = false;
     private VariantValidation variantValidation;
@@ -100,6 +101,14 @@ public class SomaticVariantAnnotation extends SomaticIndicatorQueryResp {
 
     public void setAlteration(Alteration alteration) {
         this.alteration = alteration;
+    }
+
+    public String getOtherRefgenomeAlteration() {
+        return otherRefgenomeAlteration;
+    }
+
+    public void setOtherRefgenomeAlteration(String otherRefgenomeAlteration) {
+        this.otherRefgenomeAlteration = otherRefgenomeAlteration;
     }
 
     public CancerHotspot getCancerHotspot() {

@@ -85,12 +85,11 @@ public class HotspotUtilsTest extends TestCase {
         alteration.setReferenceGenomes(Collections.singleton(ReferenceGenome.GRCh38));
         assertTrue(HotspotUtils.isHotspot(alteration));
 
-        // For MYD88, we do not map cancer hotspot on GRCh38 yet
         alteration = AlterationUtils.getAlteration("MYD88", "M232T", null, null, null, null, null, false);
         alteration.setReferenceGenomes(Collections.singleton(ReferenceGenome.GRCh37));
         assertTrue(HotspotUtils.isHotspot(alteration));
         alteration.setReferenceGenomes(Collections.singleton(ReferenceGenome.GRCh38));
-        assertFalse(HotspotUtils.isHotspot(alteration));
+        assertTrue(HotspotUtils.isHotspot(alteration));
 
         // For missense hotspot, the reference residues need to be matched
         // For instance V600 is a valid hotspot, not A600

@@ -87,17 +87,36 @@ public final class ProteinChangeValidationUtils {
             ProteinChangeValidator.validate(rg, gene.getHugoSymbol(), proteinChange, canonicalSequence);
         return invalid
             .map(error -> new VariantValidation(VariantValidationStatus.INVALID,
-                VariantAnnotationMessageType.INVALID_PROTEIN_CHANGE, error.getMessage()))
+                VariantAnnotationMessageType.INVALID_PROTEIN_CHANGE,
+                error.getMessage() + curatedOnOtherReferenceGenomeNote(rg, gene, proteinChange)))
             .orElse(null);
     }
 
-    private static boolean isCurated(ReferenceGenome referenceGenome, Gene gene, String proteinChange) {
-        if (StringUtils.isEmpty(proteinChange)) {
-            return false;
+    /**
+     * When the query is invalid on this genome's canonical transcript but the same alteration is curated
+     * for the gene on the other reference genome, the caller likely used the wrong genome, so point them
+     * at it. Empty otherwise.
+     */
+    private static String curatedOnOtherReferenceGenomeNote(ReferenceGenome rg, Gene gene, String proteinChange) {
+        ReferenceGenome other = rg == ReferenceGenome.GRCh37 ? ReferenceGenome.GRCh38 : ReferenceGenome.GRCh37;
+        Alteration curated = findCurated(other, gene, proteinChange);
+        if (curated == null) {
+            return "";
         }
-        Alteration curated = AlterationUtils.findAlterationWithGeneticType(
+        return " However, " + gene.getHugoSymbol() + " " + curated.getAlteration()
+            + " is curated on the OncoKB " + other + " canonical transcript";
+    }
+
+    private static boolean isCurated(ReferenceGenome referenceGenome, Gene gene, String proteinChange) {
+        return findCurated(referenceGenome, gene, proteinChange) != null;
+    }
+
+    private static Alteration findCurated(ReferenceGenome referenceGenome, Gene gene, String proteinChange) {
+        if (StringUtils.isEmpty(proteinChange)) {
+            return null;
+        }
+        return AlterationUtils.findAlterationWithGeneticType(
             referenceGenome, gene, proteinChange, AlterationUtils.getAllAlterations(referenceGenome, gene), null);
-        return curated != null;
     }
 
     private static VariantValidation unchecked(VariantAnnotationMessageType messageType) {
