@@ -56,9 +56,6 @@ public class Gene implements Serializable {
     @Column(name = "grch38_ref_seq", length = 100)
     private String grch38RefSeq;
 
-    // True when at least one of the gene's alterations is paired with a different alteration on the
-    // other reference genome (see Alteration.associatedOtherRefgenomeAlterationId). Kept out of the
-    // serialized Gene, which the public APIs return; the private API exposes it through PrivateGene.
     @JsonIgnore
     @Column(name = "has_refgenome_variant_mismatch", nullable = false)
     private Boolean hasRefgenomeVariantMismatch = false;
