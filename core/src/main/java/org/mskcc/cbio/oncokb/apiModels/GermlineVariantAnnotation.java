@@ -38,10 +38,6 @@ public class GermlineVariantAnnotation extends GermlineIndicatorQueryResp {
         this.setPathogenic(indicatorQueryResp.getPathogenic());
     }
 
-    /**
-     * The name of the same variant on the other reference genome, when it is curated under a different
-     * name there. Null otherwise.
-     */
     public String getOtherRefgenomeAlteration() {
         return otherRefgenomeAlteration;
     }

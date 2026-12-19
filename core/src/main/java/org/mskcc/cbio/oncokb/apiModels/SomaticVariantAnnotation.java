@@ -103,10 +103,6 @@ public class SomaticVariantAnnotation extends SomaticIndicatorQueryResp {
         this.alteration = alteration;
     }
 
-    /**
-     * The name of the same variant on the other reference genome, when it is curated under a different
-     * name there (e.g. MYD88 L265P on GRCh37 is L252P on GRCh38). Null otherwise.
-     */
     public String getOtherRefgenomeAlteration() {
         return otherRefgenomeAlteration;
     }
